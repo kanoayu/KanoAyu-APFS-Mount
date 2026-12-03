@@ -1,0 +1,64 @@
+# --- KanoAyu Safe Backup Exclusions ---
+build/
+bin/
+obj/
+out/
+dist/
+x64/
+x86/
+.vs/
+.gradle/
+.idea/
+.kotlin/
+node_modules/
+packages/
+target/
+vendor_cache/
+third_party/
+
+# Compiled binaries & archives
+*.exe
+*.dll
+*.pdb
+*.lib
+*.obj
+*.o
+*.a
+*.so
+*.dylib
+*.ipch
+*.tlog
+*.lastbuildstate
+*.apk
+*.aab
+*.msi
+*.msix
+*.zip
+*.7z
+*.tar.gz
+
+# Secrets, certs & local environment
+*.cer
+*.pfx
+*.p12
+*.key
+*.pem
+*.jks
+*.keystore
+local.properties
+.env
+.env.*
+api_key*.txt
+credentials*.json
+google-services.json
+
+# Large / third-party artifacts & temp files
+ffmpeg.exe
+akihabara_locahun3d.bin
+assets/akihabara_locahun3d.bin
+*.dic
+*.log
+*.tmp
+*.user
+*.suo
+# --- End Safe Backup Exclusions ---
