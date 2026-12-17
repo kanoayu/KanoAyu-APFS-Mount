@@ -1,22 +1,36 @@
 @echo off
 chcp 932 > nul
-echo ===================================================
-echo   KanoAyu APFS Mount 險ｭ螳壹Μ繧ｻ繝・ヨ
-echo ===================================================
+echo =========================================================
+echo   KanoAyu APFS Mount v2.0.0 設定・オーバーレイ初期化
+echo =========================================================
 echo.
 
-echo [1/2] 險ｭ螳壹ヵ繧｡繧､繝ｫ繧貞炎髯､縺励※縺・∪縺・..
+echo [1/3] ユーザー設定ファイルを削除しています...
 if exist "%APPDATA%\KanoAyuApfsMount" (
     rd /s /q "%APPDATA%\KanoAyuApfsMount"
-    echo   -> 險ｭ螳壹ヵ繧ｩ繝ｫ繝繝ｼ繧貞炎髯､縺励∪縺励◆縲・) else (
-    echo   -> 險ｭ螳壹ヵ繧ｩ繝ｫ繝繝ｼ縺ｯ蟄伜惠縺励∪縺帙ｓ縺ｧ縺励◆縲・)
+    echo   -^> %APPDATA%\KanoAyuApfsMount を削除しました。
+) else (
+    echo   -^> 設定フォルダーは存在しませんでした。
+)
 
 echo.
-echo [2/2] 繝ｬ繧ｸ繧ｹ繝医Μ險ｭ螳壹ｒ蜑企勁縺励※縺・∪縺・..
+echo [2/3] 仮想書き込みオーバーレイ差分を削除しています...
+if exist "%LOCALAPPDATA%\KanoAyuApfsMount" (
+    rd /s /q "%LOCALAPPDATA%\KanoAyuApfsMount"
+    echo   -^> %LOCALAPPDATA%\KanoAyuApfsMount を削除しました。
+) else (
+    echo   -^> オーバーレイフォルダーは存在しませんでした。
+)
+
+echo.
+echo [3/3] レジストリ設定を削除しています...
 reg delete "HKCU\Software\KanoAyuTools\KanoAyuApfsMount" /f > nul 2>&1
 if %ERRORLEVEL% equ 0 (
-    echo   -> 繝ｬ繧ｸ繧ｹ繝医Μ險ｭ螳壹ｒ蜑企勁縺励∪縺励◆縲・) else (
-    echo   -> 繝ｬ繧ｸ繧ｹ繝医Μ險ｭ螳壹・蟄伜惠縺励∪縺帙ｓ縺ｧ縺励◆縲・)
+    echo   -^> HKCU\Software\KanoAyuTools\KanoAyuApfsMount を削除しました。
+) else (
+    echo   -^> レジストリ設定は存在しませんでした。
+)
 
 echo.
-echo 險ｭ螳壹・繝ｪ繧ｻ繝・ヨ縺悟ｮ御ｺ・＠縺ｾ縺励◆・・pause
+echo 設定およびオーバーレイのリセットが完了しました！
+pause

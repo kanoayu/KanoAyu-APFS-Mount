@@ -6,23 +6,18 @@ namespace KanoAyuApfsMount.Core.Enums;
 public enum MountMode
 {
     /// <summary>
-    /// 読み取り専用（最高安全レベル）
+    /// 読み取り専用（物理ドライブ完全保護・推奨）
     /// </summary>
-    ReadOnly,
+    ReadOnly = 0,
 
     /// <summary>
-    /// 安全な読み書きモード（CoW整合性保護）
+    /// 仮想書き込みオーバーレイ（物理ドライブは保護し差分をローカルへ保存）
     /// </summary>
-    ReadWriteSafe,
-
-    /// <summary>
-    /// 強制読み取り専用（破損検出・非互換フラグ時）
-    /// </summary>
-    ForcedReadOnly
+    ReadWriteOverlay = 1
 }
 
 /// <summary>
-/// APFSアイテムの種別
+/// APFS ファイルシステム上のアイテム種別
 /// </summary>
 public enum ApfsItemType
 {
@@ -30,28 +25,51 @@ public enum ApfsItemType
     File = 1,
     Directory = 2,
     SymbolicLink = 3,
-    HardLink = 4,
-    Fifo = 5,
-    Socket = 6
+    Special = 4
 }
 
 /// <summary>
-/// ドライブ整合性チェック結果
+/// コンテナの整合性状態
 /// </summary>
-public enum IntegrityStatus
+public enum ContainerHealth
 {
-    Valid,
-    Warning,
-    Corrupted,
-    IncompatibleFeatures
+    Healthy = 0,
+    ChecksumWarning = 1,
+    Corrupted = 2
 }
 
 /// <summary>
-/// ディスク排他ロック状態
+/// 隠しファイル・ドットファイルの表示方針
 /// </summary>
-public enum DiskLockState
+public enum HiddenItemPolicy
 {
-    Unlocked,
-    SharedRead,
-    ExclusiveWrite
+    ShowAll = 0,
+    HideHidden = 1
+}
+
+/// <summary>
+/// ブロック読み取り時のキャッシュ利用方針
+/// </summary>
+public enum CachePolicy
+{
+    UseCache = 0,
+    BypassCache = 1
+}
+
+/// <summary>
+/// Dokanドライバ導入時のインストーラー実行モード
+/// </summary>
+public enum DriverInstallChoice
+{
+    Interactive = 0,
+    SilentMsi = 1
+}
+
+/// <summary>
+/// パス解決時のオーバーレイ参照方針
+/// </summary>
+public enum OverlayLookupMode
+{
+    IncludeOverlay = 0,
+    BaseApfsOnly = 1
 }

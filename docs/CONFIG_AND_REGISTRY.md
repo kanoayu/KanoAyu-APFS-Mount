@@ -1,41 +1,45 @@
-# KanoAyu APFS Mount 設定ファイル・レジストリ仕様書
+# KanoAyu APFS Mount v2.0.0 設定ファイル・登録レジストリ仕様書
 
-本ドキュメントでは、「KanoAyu APFS Mount」が使用する設定ファイルパス、レジストリキー、キャッシュおよび一時ファイルの配置場所を定義・説明します。
+本ドキュメントでは、「KanoAyu APFS Mount」が使用するインストール先、設定ファイル、ローカルキャッシュ／オーバーレイ領域、およびレジストリキーの仕様を定義する。
 
 ---
 
-## 1. インストール先および実行環境
+## 1. インストール先・ショートカット配置
 
-| 項目 | パス / 場所 | 説明 |
+| 項目 | パス | 説明 |
 |---|---|---|
-| **プログラム配置先** | `C:\Program Files\KanoAyu APFS Mount` | アプリケーションバイナリ一式（実行ファイル、DLL、依存ライブラリ） |
-| **スタートメニュー** | `C:\Users\%USERNAME%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\かのあゆTools\KanoAyu APFS Mount.lnk` | かのあゆToolsショートカット |
+| **アプリ本体配置先** | `C:\Program Files\KanoAyu APFS Mount` | 実行ファイル (`KanoAyuApfsMount.App.exe`)、DLL、ドキュメント、管理バッチ一式 |
+| **スタートメニュー** | `C:\Users\kanon\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\かのあゆTools\KanoAyu APFS Mount.lnk` | 「かのあゆTools」フォルダー内の起動ショートカット |
 
 ---
 
-## 2. ユーザー設定・データファイル
+## 2. 設定ファイル・オーバーレイデータ保存先
 
-| 項目 | パス / 場所 | 説明 |
+| 項目 | パス | 説明 |
 |---|---|---|
-| **ユーザー設定ディレクトリ** | `C:\Users\%USERNAME%\AppData\Roaming\KanoAyuApfsMount` | アプリケーションのユーザー設定（マウント履歴、設定値） |
-| **ローカルキャッシュ / ログ** | `C:\Users\%USERNAME%\AppData\Local\KanoAyuApfsMount` | 実行時ログ、一時キャッシュデータ |
-| **一時展開 / ダウンロード** | `C:\Users\%USERNAME%\AppData\Local\Temp\DokanSetup.exe` | Dokan 2 自動ダウンロード時の一時インストーラー |
+| **ユーザー設定ファイル** | `%APPDATA%\KanoAyuApfsMount\settings.json` | 優先ドライブレター (`PreferredDriveLetter`)、既定マウントモード (`DefaultMountMode`)、隠しファイル表示設定 (`HiddenItemPolicy`)、前回開いたイメージフォルダパスを JSON 形式で保存 |
+| **仮想書き込みオーバーレイ** | `%LOCALAPPDATA%\KanoAyuApfsMount\Overlays\<VolumeUUID>\` | 「仮想書き込みオーバーレイ」モード使用時の変更ファイル (`files\`) および削除状態 (`overlay_state.json`) の保存先 |
+| **一時インストーラー** | `%TEMP%\Dokan_x64.msi` または `Dokan_ARM64.msi` | Dokan 2 ワンクリック導入時のみ一時作成され、導入完了後に自動削除される |
 
 ---
 
-## 3. レジストリ使用状況
+## 3. 登録・参照レジストリ情報
 
-本アプリケーションはポータブル性およびシステム安全性を重視し、システムレジストリへの不正なキー登録や改変は行いません。必要に応じて以下のキーのみを参照・使用します。
-
-| レジストリパス | 目的 | 操作種別 |
+| レジストリキー | 値の名前 (型) | 用途・操作種別 |
 |---|---|---|
-| `HKEY_LOCAL_MACHINE\SOFTWARE\Dokan` | Dokan 2 ドライバのインストール状況・バージョンの確認 | 読み取り専用 |
-| `HKEY_CURRENT_USER\Software\KanoAyu\KanoAyuApfsMount` | （将来的な）UIテーマ設定やドライブレター保存用キー | 読み取り / 書き込み（オプション） |
+| `HKEY_CURRENT_USER\Software\KanoAyuTools\KanoAyuApfsMount` | `Version` (`REG_SZ`)<br>`PreferredDriveLetter` (`REG_SZ`)<br>`DefaultMountMode` (`REG_SZ`)<br>`HiddenItemPolicy` (`REG_SZ`)<br>`LastUpdatedUtc` (`REG_SZ`) | アプリのバージョンおよびユーザー設定の同期記録（設定保存時に書き込み、`reset_settings.bat` / `uninstall.bat` で完全削除） |
+| `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F4B9E2A-7C34-4E11-AA11-00306543ECAC}_is1` | Inno Setup 標準アンインストール情報 | Inno Setup インストーラー経由でインストールした場合に登録され、アンインストール時に自動削除される |
 
 ---
 
-## 4. クリーンアップ & リセット
+## 4. リセット・アンインストール用バッチファイル（Shift-JIS / CP932）
 
-開発環境のテスト後やアンインストール時にシステムをクリーンな状態に戻すため、以下のバッチファイルがプロジェクト直下に用意されています：
-- **`reset_settings.bat`**: ユーザー設定およびキャッシュ、一時ファイルを安全にリセット（初期化）
-- **`uninstall.bat`**: `C:\Program Files` のアプリ本体、スタートメニューのショートカット、設定、キャッシュを完全削除
+- **`reset_settings.bat`**:
+  - `%APPDATA%\KanoAyuApfsMount`（設定 JSON）の削除
+  - `%LOCALAPPDATA%\KanoAyuApfsMount`（仮想書き込みオーバーレイ差分）の削除
+  - `HKCU\Software\KanoAyuTools\KanoAyuApfsMount` レジストリキーの削除
+- **`uninstall.bat`（要管理者権限）**:
+  - 実行中の `KanoAyuApfsMount.App.exe` プロセス停止
+  - Inno Setup アンインストーラー (`unins000.exe`) が存在する場合はサイレント実行、および `C:\Program Files\KanoAyu APFS Mount` フォルダーの完全削除
+  - `%APPDATA%\Microsoft\Windows\Start Menu\Programs\かのあゆTools\KanoAyu APFS Mount.lnk` ショートカット削除
+  - 上記設定ファイル・オーバーレイ領域・レジストリキーの完全削除

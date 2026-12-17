@@ -1,60 +1,51 @@
-# KanoAyu APFS Mount 仕様書
+# KanoAyu APFS Mount v2.0.0 詳細仕様書
 
-## 1. モジュール仕様
+## 1. APFS コアエンジン仕様 (`KanoAyuApfsMount.Core`)
 
-### 1.1 Core モジュール (`KanoAyuApfsMount.Core`)
+### 1.1 ディスク I/O およびキャッシュ層 (`IO`)
+- **`PhysicalDiskDevice`**:
+  - Win32 `CreateFile` を `GENERIC_READ (0x80000000)`、`FILE_SHARE_READ | FILE_SHARE_WRITE` でオープン。
+  - `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` の offset 20 (`BytesPerSector`) と offset 24 (`DiskSize`) から物理ジオメトリを取得。
+  - `ArrayPool<byte>.Shared` を用いたセクタ境界アライン読み取りを実装し、生ディスクへの書き込み手段を物理的に排除。
+- **`BlockCache`**:
+  - コンテナの `BlockSize`（標準 4,096 Bytes）単位で最大 4,096 ブロック（16 MB）を保持するスレッドセーフ LRU キャッシュ。
+  - OMAP および FS B-Tree の上位ノードをメモリ上に保持し、HDD におけるランダムシークを最小化する。
 
-#### 1.1.1 `Fletcher64`
-- **概要**: APFSの全オブジェクトヘッダーに付与される 64-bit Fletcher チェックサムを計算・検証。
-- **メソッド**:
-  - `ulong Calculate(ReadOnlySpan<byte> blockData)`: 4096バイト等のブロックデータからチェックサムを算出。
-  - `bool VerifyBlock(ReadOnlySpan<byte> blockData)`: ヘッダー内のチェックサムと実データを比較検証。
+### 1.2 コンテナ & チェックポイント解析 (`ApfsContainer`)
+1. パーティション先頭（Block 0）の `nx_superblock_t` (`Magic == "NXSB"`) を検証。
+2. `nx_xp_desc_base` (offset 112) から `nx_xp_desc_blocks` (offset 104) ブロック分の Checkpoint Descriptor Ring を走査し、`Fletcher64.VerifyBlock` が真となる最大 `o_xid` (offset 16) のスーパーブロックをアクティブとして採用。
+3. `nx_xp_desc_index` (offset 136) と `nx_xp_desc_len` (offset 140) から `checkpoint_map_phys_t` (`ObjType == 0x0C`) を解析し、Ephemeral OID → 物理ブロック番号マップを構築。
+4. `nx_spaceman_oid` (offset 152) を解決して `spaceman_phys_t` の offset 72 (`SD_MAIN.sm_free_count`) から正確な空きブロック数を取得。
+5. `nx_omap_oid` (offset 160) のコンテナ OMAP B-Tree を通じて `nx_fs_oid[]` (offset 184〜) の各ボリューム仮想 OID を物理ブロックへ変換し、`ApfsVolume` を初期化する。
 
-#### 1.1.2 `ApfsContainer` & `ApfsVolume`
-- **概要**: APFSコンテナ（NXSB）およびボリューム（APFS）のバイナリ構造をパース。
-- **プロパティ**:
-  - `ContainerUuid`, `VolumeUuid`: GUID
-  - `TotalBlocks`, `AllocatedBlocks`, `FreeBlocks`: 容量情報
-  - `IncompatibleFeatures`: 非互換フラグ
-  - `IsEncrypted`: 暗号化状態
-- **メソッド**:
-  - `ApfsInode? FindInodeByPath(string path)`: パス文字列からInodeメタデータを解決。
-  - `int ReadFileData(ApfsInode inode, long offset, Span<byte> buffer)`: エクステント情報からブロック実データを読み出し。
+### 1.3 OMAP & ファイルシステム B-Tree (`ApfsObjectMap`, `ApfsFsBTree`)
+- **B-Tree ノード構造**:
+  - `BTNODE_ROOT (0x0001)` 時は末尾 40 bytes の `btree_info_t` を除いた `BlockSize - 40` を値領域終端 (`valEnd`) とし、非ルートノードでは `BlockSize` を終端とする。
+  - `BTNODE_FIXED_KV_SIZE (0x0004)` 時は 4 bytes TOC (`kvoff_t`)、可変長時は 8 bytes TOC (`kvloc_t`) を使用。
+- **`ApfsObjectMap.TryResolve(targetOid, maxXid)`**:
+  - `(oid < targetOid) || (oid == targetOid && xid <= maxXid)` を満たす最大キーを二分探索で選択し、`OMAP_VAL_DELETED (0x1)` でない物理アドレス `paddr` を解決。
+- **`ApfsFsBTree.QueryRecords(targetObjId, targetRecType)`**:
+  - キー先頭 8 bytes (`objId = hdr & 0x0FFFFFFFFFFFFFFFUL`, `recType = (hdr >> 60) & 0x0F`) に基づく二分探索＋範囲走査を行い、内部ノードの子仮想 OID を都度 Volume OMAP で物理ブロックへ変換してリーフを辿る。
 
-#### 1.1.3 `ApfsSafetyGuard` & `CoWBlockManager`
-- **破損防止ロジック**:
-  1. `ValidateWriteSafety()`:
-     - コンテナ破損チェック
-     - `IncompatibleFeatures != 0` の場合は強制Read-Only
-     - 暗号化ボリュームは書き込み遮断
-     - 空きブロック残量検証
-  2. `CoWBlockManager`:
-     - 変更ブロックをバッファにステージング
-     - コミット時に Fletcher64 を再計算して安全に書き込み・フラッシュ
+### 1.4 ボリューム・Inode・透過圧縮 (`ApfsVolume`, `DecmpfsDecompressor`)
+- **`apfs_superblock_t` 主要オフセット**:
+  - `AllocBlocks`: 88, `OmapPhysBlock`: 128, `RootTreeVirtOid`: 136, `NumFiles`: 184, `NumDirectories`: 192, `VolumeUuid`: 240 (16B), `LastModTime`: 256, `FsFlags`: 264 (`& 0x01 == 0` で暗号化判定), `VolumeRole`: 696, `VolumeName`: 704 (256B UTF-8)。
+- **`j_inode_val_t` & `xf_blob_t`**:
+  - `ParentId` (0), `PrivateId` (8), 各種ナノ秒タイムスタンプ (16..48), `BsdFlags` (68), `Mode` (80, `ushort`), `UncompressedSize` (84)。
+  - offset 92 以降の `xf_blob_t` を 8 バイト境界アライン (`(xSize + 7) & ~7`) で走査し、`INO_EXT_TYPE_DSTREAM (8)` から実ファイルサイズを取得。
+- **ファイル読み取り**:
+  - `UF_COMPRESSED (0x20)` 設定時は `com.apple.decmpfs` / `com.apple.ResourceFork` 拡張属性から Zlib (Type 3/4) および LZVN (Type 7/8) を自動デコード。
+  - 通常ファイルは `inode.PrivateId` の `APFS_TYPE_FILE_EXTENT (0x8)` を二分探索し、スパースホールを `0x00` 埋めしつつ `inode.Size` で厳密にクランプして返却。
 
-#### 1.1.4 `ApfsMountManager` & `ApfsDokanOperations`
-- **概要**: DokanNet 2.3 を通じて Windows の I/O リクエストを APFS 操作に変換。
-- **対応操作**:
-  - ファイル/ディレクトリ一覧取得 (`FindFiles`, `FindFilesWithPattern`)
-  - ファイル属性・サイズ取得 (`GetFileInformation`, `GetVolumeInformation`, `GetDiskFreeSpace`)
-  - ファイル読み取り (`ReadFile`)
-  - キャッシュフラッシュ & 安全なアンマウント (`FlushFileBuffers`, `Unmounted`)
+### 1.5 Dokan VFS & 仮想書き込みオーバーレイ (`Vfs`, `WriteOverlayStore`)
+- `GetFileSecurity` および `FindStreams`、`FindFilesWithPattern` は `DokanResult.NotImplemented` を返し、`dokan2.dll` ネイティブのセキュリティ記述子生成および Windows カーネル準拠ワイルドカードエンジン (`DokanIsNameInExpression`) を利用する。
+- `MountMode.ReadWriteOverlay` 時はすべての作成・変更・削除操作を `%LOCALAPPDATA%\KanoAyuApfsMount\Overlays\<VolumeUUID>\` にルーティングし、物理ディスクへの書き込みをゼロに保つ。
 
 ---
 
 ## 2. GUI アプリケーション仕様 (`KanoAyuApfsMount.App`)
-
-### 2.1 メイン画面構成
-- **ツールバー**:
-  - ドライブ再スキャン (`ScanDrivesCommand`)
-  - ディスクイメージ手動選択 (`OpenDiskImageCommand`)
-  - ドライブレター選択コンボボックス (利用可能な空きレター `D:` ~ `Z:` を自動検出)
-  - 動作モード選択 (`ReadOnly` / `ReadWriteSafe`)
-  - 「マウント開始」「安全にアンマウント」「エクスプローラーで開く」
-- **ボリューム一覧ペイン**:
-  - 検出された APFS ボリュームのカード表示（名称、容量、UUID、暗号化、マウント状態）
-- **タブコンテンツ**:
-  - **内蔵APFSファイルブラウザー**: ディレクトリ階層探索、Windowsローカルへのファイル抽出
-  - **リアルタイムログ**: I/O 操作履歴、警告、エラー、チェックサム結果表示
-- **ステータスバー**:
-  - セーフガード稼働状態、現在のマウント状況
+- **ヘッダー**: Dokan 2 (v2.3.1.1000) 稼働ステータス表示、SHA-256 検証付きワンクリック導入ボタン、ドライブ再スキャン、イメージオープン。
+- **マウント制御バー**: 空きドライブレター選択 (`Z:`〜`D:`)、マウント方式選択（読み取り専用 / 仮想書き込みオーバーレイ）、マウント開始、アンマウント、エクスプローラー起動、オーバーレイ差分フォルダ表示・初期化。
+- **内蔵 APFS エクスプローラー**: 戻る / 上へ / ルート移動、隠しファイル表示切替、インクリメンタル検索、ファイル・フォルダ再帰ストリーミング保存（進捗バー・キャンセル対応）。
+- **詳細診断タブ**: NXSB / Checkpoint XID / Spaceman / OMAP / APSB / Fletcher-64 検証結果の一覧表示。
+- **終了時安全処理**: ウィンドウクローズ時に全マウントセッションの自動アンマウントと設定保存を実行。

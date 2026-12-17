@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using KanoAyuApfsMount.Core.Checksum;
 using KanoAyuApfsMount.Core.Enums;
 using KanoAyuApfsMount.Core.IO;
 using KanoAyuApfsMount.Core.Structs;
@@ -8,23 +9,47 @@ using KanoAyuApfsMount.Core.Structs;
 namespace KanoAyuApfsMount.Core.Parser;
 
 /// <summary>
-/// APFS コンテナパーサー（最新APSB自動検出＆Spaceman容量対応）
+/// Apple APFS コンテナパーサー（Checkpoint Ring / Ephemeral Spaceman / Container OMAP 準拠）
 /// </summary>
 public sealed class ApfsContainer : IDisposable
 {
     private readonly IDiskDevice _disk;
     private readonly long _baseOffset;
-    private ApfsContainerSuperblock _sb;
     private readonly List<ApfsVolume> _volumes = [];
+    private readonly Dictionary<ulong, ulong> _ephemeralMap = [];
 
-    public uint BlockSize => _sb.BlockSize > 0 ? _sb.BlockSize : 4096;
-    public ulong TotalBlocks => _sb.BlockCount;
-    public IntegrityStatus Status { get; private set; } = IntegrityStatus.Valid;
-    public ulong IncompatibleFeatures => _sb.IncompatibleFeatures;
+    private BlockCache? _cache;
+    private ApfsObjectMap? _containerOmap;
+
+    public int BlockSize { get; private set; } = 4096;
+
+    public ulong TotalBlocks { get; private set; }
+
+    public ulong FreeBlocks { get; private set; }
+
+    public Guid ContainerUuid { get; private set; }
+
+    public ulong ActiveXid { get; private set; }
+
+    public ulong ActiveSuperblockBlock { get; private set; }
+
+    public ulong Features { get; private set; }
+
+    public ulong IncompatibleFeatures { get; private set; }
+
+    public ulong SpacemanEphemeralOid { get; private set; }
+
+    public ulong SpacemanPhysBlock { get; private set; }
+
+    public ulong ContainerOmapPhysBlock { get; private set; }
+
+    public ContainerHealth Health { get; private set; } = ContainerHealth.Corrupted;
+
     public IReadOnlyList<ApfsVolume> Volumes => _volumes;
 
-    // Spaceman から取得した正確な空き容量
-    public ulong FreeBlocks { get; private set; }
+    public long TotalSizeBytes => (long)TotalBlocks * BlockSize;
+
+    public long FreeSizeBytes => (long)FreeBlocks * BlockSize;
 
     public ApfsContainer(IDiskDevice disk, long baseOffset)
     {
@@ -34,120 +59,229 @@ public sealed class ApfsContainer : IDisposable
 
     public bool Initialize()
     {
-        byte[] buffer = new byte[4096];
-        int read = _disk.Read(_baseOffset, buffer);
-        if (read < 4096)
+        byte[] block0 = new byte[4096];
+        if (_disk.Read(_baseOffset, block0) < 4096)
         {
-            Status = IntegrityStatus.Corrupted;
+            Health = ContainerHealth.Corrupted;
             return false;
         }
 
-        uint magic = BitConverter.ToUInt32(buffer, 32);
+        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(block0.AsSpan(32, 4));
         if (magic != ApfsConstants.MagicNxsb)
         {
-            Status = IntegrityStatus.Corrupted;
+            Health = ContainerHealth.Corrupted;
             return false;
         }
 
-        _sb = new ApfsContainerSuperblock
+        int parsedBlockSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(block0.AsSpan(36, 4));
+        if (parsedBlockSize < 4096 || parsedBlockSize > 65536 || (parsedBlockSize & (parsedBlockSize - 1)) != 0)
         {
-            BlockSize = BitConverter.ToUInt32(buffer, 36),
-            BlockCount = BitConverter.ToUInt64(buffer, 40),
-            Features = BitConverter.ToUInt64(buffer, 48),
-            ReadonlyCompatibleFeatures = BitConverter.ToUInt64(buffer, 56),
-            IncompatibleFeatures = BitConverter.ToUInt64(buffer, 64),
-            Uuid = new Guid(buffer.AsSpan(72, 16)),
-            NextOid = BitConverter.ToUInt64(buffer, 88),
-            NextXid = BitConverter.ToUInt64(buffer, 96),
-            CheckpointDescBlocks = BitConverter.ToUInt32(buffer, 104),
-            CheckpointDataBlocks = BitConverter.ToUInt32(buffer, 108),
-            CheckpointDescBase = BitConverter.ToUInt64(buffer, 112),
-            CheckpointDataBase = BitConverter.ToUInt64(buffer, 120),
-            CheckpointDescNext = BitConverter.ToUInt32(buffer, 128),
-            CheckpointDataNext = BitConverter.ToUInt32(buffer, 132),
-            CheckpointDescIndex = BitConverter.ToUInt32(buffer, 136),
-            CheckpointDescLen = BitConverter.ToUInt32(buffer, 140),
-            CheckpointDataIndex = BitConverter.ToUInt32(buffer, 144),
-            CheckpointDataLen = BitConverter.ToUInt32(buffer, 148),
-            OmapOid = BitConverter.ToUInt64(buffer, 160)
-        };
+            Health = ContainerHealth.Corrupted;
+            return false;
+        }
 
-        // Spaceman から正確な空き容量を取得（block 1024）
-        ReadSpacemanCapacity();
+        BlockSize = parsedBlockSize;
+        _cache = new BlockCache(_disk, _baseOffset, BlockSize);
 
-        // 最新の APSB を探してボリューム初期化
-        FindLatestApsbAndInitVolume();
+        byte[]? activeNxsb = FindLatestCheckpointNxsb(block0, out ulong activeBlk, out bool checksumOk);
+        if (activeNxsb == null)
+        {
+            Health = ContainerHealth.Corrupted;
+            return false;
+        }
+
+        ActiveSuperblockBlock = activeBlk;
+        Health = checksumOk ? ContainerHealth.Healthy : ContainerHealth.ChecksumWarning;
+        ParseNxsbFields(activeNxsb);
+
+        LoadCheckpointMap(activeNxsb);
+        ReadSpacemanFreeBlocks();
+        LoadVolumes(activeNxsb);
 
         return _volumes.Count > 0;
     }
 
-    private void ReadSpacemanCapacity()
+    private byte[]? FindLatestCheckpointNxsb(byte[] block0, out ulong bestBlock, out bool checksumOk)
     {
-        byte[] buf = new byte[BlockSize];
-        // Spaceman OID は NXSB offset 152
-        byte[] nxBuf = new byte[BlockSize];
-        _disk.Read(_baseOffset, nxBuf);
-        ulong spacemanOid = BitConverter.ToUInt64(nxBuf, 152);
+        bestBlock = 0;
+        checksumOk = Fletcher64.VerifyBlock(block0);
 
-        if (spacemanOid == 0 || spacemanOid >= _sb.BlockCount)
+        byte[] bestBuf = block0;
+        ulong bestXid = checksumOk ? BinaryPrimitives.ReadUInt64LittleEndian(block0.AsSpan(16, 8)) : 0;
+
+        uint rawDescBlocks = BinaryPrimitives.ReadUInt32LittleEndian(block0.AsSpan(104, 4));
+        bool isDescTree = (rawDescBlocks & 0x80000000U) != 0;
+        uint descCount = rawDescBlocks & 0x7FFFFFFFU;
+        ulong descBase = BinaryPrimitives.ReadUInt64LittleEndian(block0.AsSpan(112, 8));
+
+        if (isDescTree || descCount == 0 || descCount > 65536)
+        {
+            return bestBuf;
+        }
+
+        for (uint i = 0; i < descCount; i++)
+        {
+            ulong blk = descBase + i;
+            byte[]? candidate = _cache!.ReadBlock(blk, CachePolicy.BypassCache);
+            if (candidate == null)
+            {
+                break;
+            }
+
+            uint objType = BinaryPrimitives.ReadUInt32LittleEndian(candidate.AsSpan(24, 4)) & ApfsConstants.ObjectTypeMask;
+            if (objType != ApfsConstants.ObjNxSuperblock)
+            {
+                continue;
+            }
+
+            uint candMagic = BinaryPrimitives.ReadUInt32LittleEndian(candidate.AsSpan(32, 4));
+            if (candMagic != ApfsConstants.MagicNxsb)
+            {
+                continue;
+            }
+
+            if (!Fletcher64.VerifyBlock(candidate))
+            {
+                continue;
+            }
+
+            ulong candXid = BinaryPrimitives.ReadUInt64LittleEndian(candidate.AsSpan(16, 8));
+            if (candXid >= bestXid)
+            {
+                bestXid = candXid;
+                bestBlock = blk;
+                bestBuf = candidate;
+                checksumOk = true;
+            }
+        }
+
+        return bestBuf;
+    }
+
+    private void ParseNxsbFields(byte[] nxsb)
+    {
+        ActiveXid = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(16, 8));
+        TotalBlocks = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(40, 8));
+        Features = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(48, 8));
+        IncompatibleFeatures = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(64, 8));
+        ContainerUuid = new Guid(nxsb.AsSpan(72, 16));
+        SpacemanEphemeralOid = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(152, 8));
+        ContainerOmapPhysBlock = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(160, 8));
+    }
+
+    private void LoadCheckpointMap(byte[] nxsb)
+    {
+        uint rawDescBlocks = BinaryPrimitives.ReadUInt32LittleEndian(nxsb.AsSpan(104, 4));
+        if ((rawDescBlocks & 0x80000000U) != 0)
         {
             return;
         }
 
-        long smOff = _baseOffset + (long)(spacemanOid * BlockSize);
-        int read = _disk.Read(smOff, buf);
-        if (read < BlockSize) return;
+        uint descBlocks = rawDescBlocks & 0x7FFFFFFFU;
+        ulong descBase = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(112, 8));
+        uint descIndex = BinaryPrimitives.ReadUInt32LittleEndian(nxsb.AsSpan(136, 4));
+        uint descLen = BinaryPrimitives.ReadUInt32LittleEndian(nxsb.AsSpan(140, 4));
 
-        uint smType = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(24, 4));
-        if ((smType & 0xFFFF) != ApfsConstants.ObjectTypeSpaceman) return;
-
-        // Spaceman offset 72 = free block count
-        FreeBlocks = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(72, 8));
-    }
-
-    private void FindLatestApsbAndInitVolume()
-    {
-        byte[] buf = new byte[BlockSize];
-
-        // チェックポイント領域（ブロック 1150000〜1175000）で最新のAPSBを探す
-        ulong bestApsbBlock = 0;
-        ulong bestXid = 0;
-        ulong bestOmapOid = 0;
-        ulong bestAllocCount = 0;
-
-        for (ulong blk = 1150000; blk <= 1175000; blk++)
+        if (descBlocks == 0 || descLen == 0)
         {
-            long off = _baseOffset + (long)(blk * BlockSize);
-            int read = _disk.Read(off, buf);
-            if (read < BlockSize) break;
-
-            uint magic = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(32, 4));
-            if (magic != ApfsConstants.MagicApfs) continue;
-
-            ulong xid = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(16, 8));
-            if (xid > bestXid)
-            {
-                bestXid = xid;
-                bestApsbBlock = blk;
-                bestOmapOid = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(128, 8));
-                bestAllocCount = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(88, 8));
-            }
+            return;
         }
 
-        if (bestApsbBlock == 0) return;
-
-        // ボリュームOMAPの初期化（ephemeral OMAP を探す）
-        var volOmap = new ApfsObjectMap(_disk, _baseOffset, BlockSize, bestOmapOid);
-        volOmap.Initialize();
-
-        // ボリューム作成
-        ulong usedBlocks = bestAllocCount;
-        ulong freeBlocks = FreeBlocks > 0 ? FreeBlocks : (TotalBlocks > usedBlocks ? TotalBlocks - usedBlocks : 0);
-
-        var vol = new ApfsVolume(_disk, _baseOffset, BlockSize, bestApsbBlock, volOmap, TotalBlocks, freeBlocks);
-        if (vol.Initialize())
+        for (uint i = 0; i < descLen; i++)
         {
-            _volumes.Add(vol);
+            ulong blk = descBase + ((descIndex + i) % descBlocks);
+            byte[]? cpm = _cache!.ReadBlock(blk, CachePolicy.BypassCache);
+            if (cpm == null || cpm.Length < 40)
+            {
+                continue;
+            }
+
+            uint objType = BinaryPrimitives.ReadUInt32LittleEndian(cpm.AsSpan(24, 4)) & ApfsConstants.ObjectTypeMask;
+            if (objType != ApfsConstants.ObjCheckpointMap)
+            {
+                continue;
+            }
+
+            uint count = BinaryPrimitives.ReadUInt32LittleEndian(cpm.AsSpan(36, 4));
+            for (uint m = 0; m < count; m++)
+            {
+                int off = 40 + ((int)m * 40);
+                if (off + 40 > cpm.Length)
+                {
+                    break;
+                }
+
+                ulong oid = BinaryPrimitives.ReadUInt64LittleEndian(cpm.AsSpan(off + 24, 8));
+                ulong paddr = BinaryPrimitives.ReadUInt64LittleEndian(cpm.AsSpan(off + 32, 8));
+
+                if (oid > 0 && paddr > 0)
+                {
+                    _ephemeralMap[oid] = paddr;
+                }
+            }
+        }
+    }
+
+    private void ReadSpacemanFreeBlocks()
+    {
+        if (SpacemanEphemeralOid == 0 || !_ephemeralMap.TryGetValue(SpacemanEphemeralOid, out ulong smPhys))
+        {
+            return;
+        }
+
+        SpacemanPhysBlock = smPhys;
+        byte[]? sm = _cache!.ReadBlock(smPhys, CachePolicy.BypassCache);
+        if (sm == null || sm.Length < 80)
+        {
+            return;
+        }
+
+        uint objType = BinaryPrimitives.ReadUInt32LittleEndian(sm.AsSpan(24, 4)) & ApfsConstants.ObjectTypeMask;
+        if (objType != ApfsConstants.ObjSpaceman)
+        {
+            return;
+        }
+
+        // spaceman_phys_t.sm_dev[SD_MAIN] (offset 48) -> sm_free_count (+24 = offset 72)
+        FreeBlocks = BinaryPrimitives.ReadUInt64LittleEndian(sm.AsSpan(72, 8));
+    }
+
+    private void LoadVolumes(byte[] nxsb)
+    {
+        _containerOmap = new ApfsObjectMap(_cache!, BlockSize, ContainerOmapPhysBlock);
+        if (!_containerOmap.Initialize())
+        {
+            return;
+        }
+
+        uint maxFs = BinaryPrimitives.ReadUInt32LittleEndian(nxsb.AsSpan(180, 4));
+        int maxSlots = Math.Min((int)maxFs, (BlockSize - 184) / 8);
+
+        for (int i = 0; i < maxSlots; i++)
+        {
+            ulong fsVirtOid = BinaryPrimitives.ReadUInt64LittleEndian(nxsb.AsSpan(184 + (i * 8), 8));
+            if (fsVirtOid == 0)
+            {
+                continue;
+            }
+
+            if (!_containerOmap.TryResolve(fsVirtOid, ActiveXid, out long apsbPhysBlock))
+            {
+                continue;
+            }
+
+            var volume = new ApfsVolume(
+                _cache!,
+                BlockSize,
+                (ulong)apsbPhysBlock,
+                ActiveXid,
+                TotalBlocks,
+                FreeBlocks);
+
+            if (volume.Initialize())
+            {
+                _volumes.Add(volume);
+            }
         }
     }
 

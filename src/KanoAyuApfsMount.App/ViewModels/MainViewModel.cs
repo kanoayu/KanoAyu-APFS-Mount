@@ -1,15 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using KanoAyuApfsMount.App.Helpers;
+using KanoAyuApfsMount.App.Converters;
 using KanoAyuApfsMount.App.Models;
+using KanoAyuApfsMount.App.Services;
 using KanoAyuApfsMount.Core.Enums;
+using KanoAyuApfsMount.Core.Export;
 using KanoAyuApfsMount.Core.IO;
 using KanoAyuApfsMount.Core.Parser;
 using KanoAyuApfsMount.Core.SafeGuard;
@@ -18,21 +23,21 @@ using Microsoft.Win32;
 
 namespace KanoAyuApfsMount.App.ViewModels;
 
+[SupportedOSPlatform("windows")]
 public partial class MainViewModel : ObservableObject
 {
     private readonly ApfsMountManager _mountManager;
+    private readonly List<ApfsContainer> _ownedContainers = [];
+    private readonly Stack<string> _navBackStack = new();
+    private readonly List<BrowserEntryItem> _allCurrentEntries = [];
+    private AppSettings _settings;
+    private CancellationTokenSource? _exportCts;
 
     [ObservableProperty]
-    private ObservableCollection<PhysicalDiskItem> _physicalDisks = [];
+    private ObservableCollection<VolumeCardItem> _volumes = [];
 
     [ObservableProperty]
-    private PhysicalDiskItem? _selectedDisk;
-
-    [ObservableProperty]
-    private ObservableCollection<DisplayVolumeItem> _discoveredVolumes = [];
-
-    [ObservableProperty]
-    private DisplayVolumeItem? _selectedVolume;
+    private VolumeCardItem? _selectedVolume;
 
     [ObservableProperty]
     private ObservableCollection<char> _availableDriveLetters = [];
@@ -47,52 +52,121 @@ public partial class MainViewModel : ObservableObject
     private bool _isScanning;
 
     [ObservableProperty]
-    private bool _isDokanAvailable;
+    private bool _isBusyExporting;
 
     [ObservableProperty]
-    private string _safetyStatusText = "準備完了";
+    private double _exportProgressPercent;
 
     [ObservableProperty]
-    private ObservableCollection<LogItem> _logs = [];
+    private string _exportStatusText = string.Empty;
 
-    // 内蔵ファイルブラウザ用
     [ObservableProperty]
-    private ObservableCollection<ApfsDirEntry> _currentDirectoryItems = [];
+    private bool _isDokanReady;
+
+    [ObservableProperty]
+    private string _dokanStatusText = "ドライバ確認中...";
+
+    [ObservableProperty]
+    private string _statusBarText = "準備完了";
 
     [ObservableProperty]
     private string _currentBrowserPath = "/";
 
+    [ObservableProperty]
+    private string _searchKeyword = string.Empty;
+
+    [ObservableProperty]
+    private bool _showHiddenFiles;
+
+    [ObservableProperty]
+    private ObservableCollection<BrowserEntryItem> _browserItems = [];
+
+    [ObservableProperty]
+    private ObservableCollection<DiagnosticPropertyItem> _diagnosticItems = [];
+
+    [ObservableProperty]
+    private ObservableCollection<LogEntryItem> _logs = [];
+
     public MainViewModel()
     {
+        _settings = AppSettingsService.Load();
+        _selectedMountMode = _settings.DefaultMountMode;
+        _showHiddenFiles = _settings.HiddenItemPolicy == HiddenItemPolicy.ShowAll;
+
+        if (!string.IsNullOrEmpty(_settings.PreferredDriveLetter))
+        {
+            _selectedDriveLetter = char.ToUpperInvariant(_settings.PreferredDriveLetter[0]);
+        }
+
         _mountManager = new ApfsMountManager();
-        _mountManager.LogMessage += OnLogReceived;
+        _mountManager.LogMessage += AddLog;
+        PartitionScanner.DiagnosticLog = msg => AddLog("DIAG", msg);
 
-        IsDokanAvailable = _mountManager.IsDokanInstalled();
+        RefreshDriverStatus();
         RefreshDriveLetters();
+        AddLog("INFO", $"KanoAyu APFS Mount v{AppSettingsService.AppVersion} を起動しました。");
 
-        AddLog("INFO", "KanoAyu APFS Mount が起動しました。");
-
-        // 起動直後の非同期初期化（自動スキャン＆Dokanチェック）
-        _ = InitializeStartupAsync();
+        _ = InitializeOnStartAsync();
     }
 
-    private async Task InitializeStartupAsync()
+    partial void OnSelectedVolumeChanged(VolumeCardItem? value)
     {
-        await Task.Delay(300); // UIロード待ち
+        _navBackStack.Clear();
+        CurrentBrowserPath = "/";
+        UpdateDiagnostics(value);
+        LoadCurrentDirectory();
+    }
 
-        if (!IsDokanAvailable)
-        {
-            AddLog("WARN", "Dokan 2 ドライバ未検出。ランタイムのセットアップ案内を表示します。");
-            await DokanInstallerHelper.CheckAndPromptInstallAsync(AddLog);
-            IsDokanAvailable = _mountManager.IsDokanInstalled();
-        }
-        else
-        {
-            AddLog("INFO", "Dokan 2 ファイルシステムドライバが正常に利用可能です。");
-        }
+    partial void OnSearchKeywordChanged(string value) => ApplyBrowserFilter();
 
-        // 自動で接続ドライブをスキャン
+    partial void OnShowHiddenFilesChanged(bool value)
+    {
+        _settings.HiddenItemPolicy = value ? HiddenItemPolicy.ShowAll : HiddenItemPolicy.HideHidden;
+        ApplyBrowserFilter();
+    }
+
+    private async Task InitializeOnStartAsync()
+    {
+        await Task.Delay(250);
+        RefreshDriverStatus();
         await ScanDrivesAsync();
+    }
+
+    private void RefreshDriverStatus()
+    {
+        var status = DokanRuntimeHelper.CheckStatus();
+        IsDokanReady = status.IsInstalled;
+        DokanStatusText = status.Summary;
+    }
+
+    [RelayCommand]
+    private async Task InstallDokanDriverAsync()
+    {
+        var confirm = MessageBox.Show(
+            $"公式 Dokan 2 ドライバ (v{DokanRuntimeHelper.RecommendedVersion}) を GitHub からダウンロードし、\n" +
+            "SHA-256 ハッシュを検証したうえでインストールします。\n\n" +
+            "続行しますか？",
+            "Dokan 2 ドライバ導入",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        StatusBarText = "Dokan 2 ドライバを導入中...";
+        var result = await DokanRuntimeHelper.DownloadAndInstallAsync(DriverInstallChoice.Interactive, AddLog);
+
+        RefreshDriverStatus();
+        StatusBarText = result.Success ? "Dokan 2 導入完了" : "Dokan 2 導入失敗";
+        AddLog(result.Success ? "INFO" : "ERROR", result.Message);
+
+        MessageBox.Show(
+            result.Message,
+            result.Success ? "導入完了" : "エラー",
+            MessageBoxButton.OK,
+            result.Success ? MessageBoxImage.Information : MessageBoxImage.Error);
     }
 
     [RelayCommand]
@@ -104,62 +178,74 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsScanning = true;
-        AddLog("INFO", "ストレージデバイスとパーティションの自動スキャンを開始します...");
+        StatusBarText = "物理ドライブをスキャン中...";
+        AddLog("INFO", "接続中の物理ストレージから APFS コンテナを検索しています...");
 
-        DiscoveredVolumes.Clear();
-        PhysicalDisks.Clear();
+        _mountManager.UnmountAll();
+        ClearVolumesAndContainers();
+
+        var foundCards = new List<VolumeCardItem>();
 
         await Task.Run(() =>
         {
-            try
+            var disks = DriveEnumerator.GetPhysicalDisks();
+            AddLog("INFO", $"{disks.Count} 台の物理ドライブを検出しました。");
+
+            foreach (var diskItem in disks)
             {
-                // 診断ログをUIに接続
-                PartitionScanner.DiagnosticLog = msg => AddLog("DIAG", msg);
-                KanoAyuApfsMount.Core.Vfs.ApfsDokanOperations.VfsLog = (tag, msg) => AddLog(tag, msg);
-
-                var disks = DriveEnumerator.GetPhysicalDisks();
-                AddLog("INFO", $"{disks.Count} 台の物理ドライブを検出しました。");
-
-                foreach (var diskItem in disks)
-                {
-                    try
-                    {
-                        AddLog("INFO", $"スキャン中: [{diskItem.DeviceId}] {diskItem.Model} ({diskItem.FormattedSize})");
-                        using var disk = new PhysicalDiskDevice(diskItem.DeviceId, true);
-                        var parts = PartitionScanner.ScanPartitions(disk);
-                        diskItem.Partitions = parts;
-
-                        if (parts.Count > 0)
-                        {
-                            AddLog("INFO", $"  -> {parts.Count} 個のAPFSパーティション/コンテナを検出しました。");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AddLog("WARN", $"  -> ドライブアクセス失敗: {ex.Message}");
-                    }
-                }
-
-                Application.Current.Dispatcher.Invoke(() =>
-                {
-                    foreach (var d in disks)
-                    {
-                        PhysicalDisks.Add(d);
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                AddLog("ERROR", $"スキャン中にエラーが発生しました: {ex.Message}");
+                ScanSinglePhysicalDisk(diskItem, foundCards);
             }
         });
 
-        // 検出されたAPFSパーティションからコンテナ・ボリュームをロード
-        await LoadVolumesFromDisksAsync();
+        foreach (var card in foundCards)
+        {
+            Volumes.Add(card);
+        }
 
         RefreshDriveLetters();
         IsScanning = false;
-        AddLog("INFO", $"スキャン完了。マウント可能なAPFSボリューム数: {DiscoveredVolumes.Count}");
+        StatusBarText = $"スキャン完了 ({Volumes.Count} ボリューム検出)";
+        AddLog("INFO", $"スキャン完了: {Volumes.Count} 個の APFS ボリュームを検出しました。");
+
+        if (Volumes.Count > 0)
+        {
+            SelectedVolume = Volumes[0];
+        }
+    }
+
+    private void ScanSinglePhysicalDisk(PhysicalDiskItem diskItem, List<VolumeCardItem> target)
+    {
+        try
+        {
+            List<ApfsPartitionInfo> parts;
+            using (var probeDisk = new PhysicalDiskDevice(diskItem.DeviceId))
+            {
+                parts = PartitionScanner.ScanPartitions(probeDisk);
+            }
+
+            foreach (var part in parts)
+            {
+                var dev = new PhysicalDiskDevice(diskItem.DeviceId);
+                var container = new ApfsContainer(dev, part.StartOffset);
+
+                if (!container.Initialize())
+                {
+                    container.Dispose();
+                    continue;
+                }
+
+                _ownedContainers.Add(container);
+
+                foreach (var vol in container.Volumes)
+                {
+                    target.Add(VolumeCardItem.Create(container, vol, part, diskItem.DeviceId, diskItem.Model));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AddLog("WARN", $"ドライブ {diskItem.DeviceId} スキップ: {ex.Message}");
+        }
     }
 
     [RelayCommand]
@@ -167,228 +253,161 @@ public partial class MainViewModel : ObservableObject
     {
         var dlg = new OpenFileDialog
         {
-            Title = "APFS ディスクイメージを選択",
-            Filter = "ディスクイメージ (*.raw;*.img;*.dmg;*.bin)|*.raw;*.img;*.dmg;*.bin|すべてのファイル (*.*)|*.*"
+            Title = "APFS ディスクイメージを開く",
+            Filter = "APFS ディスクイメージ (*.img;*.raw;*.dmg;*.bin)|*.img;*.raw;*.dmg;*.bin|すべてのファイル (*.*)|*.*"
         };
+
+        if (!string.IsNullOrEmpty(_settings.LastImageDirectory) && Directory.Exists(_settings.LastImageDirectory))
+        {
+            dlg.InitialDirectory = _settings.LastImageDirectory;
+        }
 
         if (dlg.ShowDialog() != true)
         {
             return;
         }
 
-        string imagePath = dlg.FileName;
-        AddLog("INFO", $"イメージファイルを開いています: {imagePath}");
+        string path = dlg.FileName;
+        _settings.LastImageDirectory = Path.GetDirectoryName(path) ?? string.Empty;
+        StatusBarText = "ディスクイメージを読み込み中...";
+        AddLog("INFO", $"ディスクイメージを開いています: {path}");
+
+        var added = new List<VolumeCardItem>();
+        string? errorMsg = null;
 
         await Task.Run(() =>
         {
             try
             {
-                var disk = new FileDiskDevice(imagePath, true);
-                var parts = PartitionScanner.ScanPartitions(disk);
-
-                if (parts.Count == 0)
+                List<ApfsPartitionInfo> parts;
+                using (var probe = new FileDiskDevice(path))
                 {
-                    parts.Add(new ApfsPartitionInfo
-                    {
-                        PartitionIndex = 1,
-                        Name = Path.GetFileName(imagePath),
-                        StartOffset = 0,
-                        SizeInBytes = disk.Length,
-                        IsValidApfsContainer = true
-                    });
+                    parts = PartitionScanner.ScanPartitions(probe);
                 }
 
                 foreach (var part in parts)
                 {
-                    var containerDisk = new FileDiskDevice(imagePath, false);
-                    var container = new ApfsContainer(containerDisk, part.StartOffset);
-                    if (container.Initialize())
+                    var dev = new FileDiskDevice(path);
+                    var container = new ApfsContainer(dev, part.StartOffset);
+
+                    if (!container.Initialize())
                     {
-                        foreach (var vol in container.Volumes)
-                        {
-                            Application.Current.Dispatcher.Invoke(() =>
-                            {
-                                DiscoveredVolumes.Add(new DisplayVolumeItem
-                                {
-                                    VolumeName = vol.VolumeName,
-                                    SizeDescription = $"{vol.TotalSizeBytes / (1024.0 * 1024 * 1024):F2} GB (空き: {vol.FreeSizeBytes / (1024.0 * 1024 * 1024):F2} GB)",
-                                    Uuid = vol.VolumeUuid.ToString(),
-                                    IsEncrypted = vol.IsEncrypted,
-                                    Container = container,
-                                    Volume = vol,
-                                    Partition = part,
-                                    DevicePath = imagePath
-                                });
-                            });
-                        }
+                        container.Dispose();
+                        continue;
+                    }
+
+                    _ownedContainers.Add(container);
+
+                    foreach (var vol in container.Volumes)
+                    {
+                        added.Add(VolumeCardItem.Create(container, vol, part, path, Path.GetFileName(path)));
                     }
                 }
             }
             catch (Exception ex)
             {
-                AddLog("ERROR", $"イメージ読み込みに失敗しました: {ex.Message}");
+                errorMsg = ex.Message;
             }
         });
 
-        if (DiscoveredVolumes.Count > 0)
+        if (errorMsg != null)
         {
-            SelectedVolume = DiscoveredVolumes.Last();
-            BrowseSelectedVolume();
+            AddLog("ERROR", errorMsg);
+            StatusBarText = "イメージ読み込みエラー";
+            MessageBox.Show(errorMsg, "イメージ読み込みエラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
-    }
 
-    private async Task LoadVolumesFromDisksAsync()
-    {
-        await Task.Run(() =>
+        if (added.Count == 0)
         {
-            foreach (var diskItem in PhysicalDisks)
-            {
-                foreach (var part in diskItem.Partitions)
-                {
-                    try
-                    {
-                        var disk = new PhysicalDiskDevice(diskItem.DeviceId, true);
-                        var container = new ApfsContainer(disk, part.StartOffset);
-                        if (!container.Initialize())
-                        {
-                            continue;
-                        }
-
-                        foreach (var vol in container.Volumes)
-                        {
-                            Application.Current.Dispatcher.Invoke(() =>
-                            {
-                                DiscoveredVolumes.Add(new DisplayVolumeItem
-                                {
-                                    VolumeName = string.IsNullOrWhiteSpace(vol.VolumeName) ? part.Name : vol.VolumeName,
-                                    SizeDescription = $"{vol.TotalSizeBytes / (1024.0 * 1024 * 1024):F2} GB (空き: {vol.FreeSizeBytes / (1024.0 * 1024 * 1024):F2} GB)",
-                                    Uuid = vol.VolumeUuid.ToString(),
-                                    IsEncrypted = vol.IsEncrypted,
-                                    Container = container,
-                                    Volume = vol,
-                                    Partition = part,
-                                    DevicePath = diskItem.DeviceId
-                                });
-                            });
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AddLog("WARN", $"ボリュームロード例外 ({diskItem.DeviceId}): {ex.Message}");
-                    }
-                }
-            }
-        });
-
-        if (DiscoveredVolumes.Count > 0 && SelectedVolume == null)
-        {
-            SelectedVolume = DiscoveredVolumes.First();
-            BrowseSelectedVolume();
+            StatusBarText = "APFS コンテナ未検出";
+            MessageBox.Show("指定されたファイル内に有効な APFS コンテナが見つかりませんでした。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
+
+        foreach (var item in added)
+        {
+            Volumes.Add(item);
+        }
+
+        SelectedVolume = added[0];
+        StatusBarText = $"イメージから {added.Count} ボリュームを読み込みました";
+        AddLog("INFO", $"イメージ読み込み完了: {added.Count} ボリューム");
     }
 
     [RelayCommand]
-    private async Task MountVolumeAsync()
+    private async Task MountSelectedAsync()
     {
         if (SelectedVolume == null)
         {
-            MessageBox.Show("マウントするAPFSボリュームを選択してください。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("マウントする APFS ボリュームを選択してください。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         if (SelectedVolume.IsMounted)
         {
-            MessageBox.Show("このボリュームは既にマウントされています。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"既に {SelectedVolume.MountedDriveText} にマウントされています。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        // Dokanチェック
-        if (!_mountManager.IsDokanInstalled())
+        if (SelectedVolume.IsEncrypted)
         {
-            await DokanInstallerHelper.CheckAndPromptInstallAsync(AddLog);
-            if (!_mountManager.IsDokanInstalled())
+            MessageBox.Show("このボリュームは FileVault 等で暗号化されているためマウントできません。", "暗号化ボリューム", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        RefreshDriverStatus();
+        if (!IsDokanReady)
+        {
+            await InstallDokanDriverAsync();
+            if (!IsDokanReady)
             {
                 return;
             }
         }
 
-        // 安全性チェック
-        if (SelectedMountMode == MountMode.ReadWriteSafe)
+        StatusBarText = $"{SelectedDriveLetter}:\\ へマウント中...";
+        var result = await _mountManager.MountAsync(SelectedVolume.Volume, SelectedDriveLetter, SelectedMountMode);
+
+        if (!result.Success)
         {
-            var (canWrite, reason) = ApfsSafetyGuard.ValidateWriteSafety(SelectedVolume.Container, SelectedVolume.Volume);
-            if (!canWrite)
-            {
-                var result = MessageBox.Show(
-                    $"【安全ガード警告】\n{reason}\n\nディスク破損を防ぐため「読み取り専用」でマウントしますか？",
-                    "安全ガード",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-
-                if (result != MessageBoxResult.Yes)
-                {
-                    return;
-                }
-            }
-            else
-            {
-                var confirm = MessageBox.Show(
-                    "書き込みモードでマウントします。\nAPFS CoWトランザクション保護が有効になります。\n続行しますか？",
-                    "マウント確認",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Question);
-
-                if (confirm != MessageBoxResult.OK)
-                {
-                    return;
-                }
-            }
-        }
-
-        bool success = _mountManager.Mount(
-            SelectedVolume.Container,
-            SelectedVolume.Volume,
-            SelectedDriveLetter,
-            SelectedMountMode,
-            out string error);
-
-        if (success)
-        {
-            SelectedVolume.IsMounted = true;
-            SelectedVolume.MountedDriveLetter = $"{SelectedDriveLetter}:";
-            SafetyStatusText = $"マウント中 ({SelectedDriveLetter}: - {SelectedMountMode})";
-            AddLog("INFO", $"ボリューム '{SelectedVolume.VolumeName}' を {SelectedDriveLetter}: にマウントしました。");
-            RefreshDriveLetters();
-        }
-        else
-        {
-            MessageBox.Show($"マウントに失敗しました:\n{error}", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    [RelayCommand]
-    private void UnmountVolume()
-    {
-        if (SelectedVolume == null || !SelectedVolume.IsMounted)
-        {
-            MessageBox.Show("マウント中のボリュームを選択してください。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
+            StatusBarText = "マウント失敗";
+            MessageBox.Show(result.Message, "マウントエラー", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
-        char letter = SelectedVolume.MountedDriveLetter[0];
-        bool success = _mountManager.Unmount(letter, out string error);
+        SelectedVolume.IsMounted = true;
+        SelectedVolume.MountedDriveLetter = SelectedDriveLetter;
+        SelectedVolume.MountedDriveText = $"{SelectedDriveLetter}:\\";
 
-        if (success)
+        _settings.PreferredDriveLetter = SelectedDriveLetter.ToString();
+        _settings.DefaultMountMode = SelectedMountMode;
+        AppSettingsService.Save(_settings);
+
+        StatusBarText = $"マウント中: {SelectedVolume.VolumeName} ({SelectedDriveLetter}:\\ - {SelectedMountMode})";
+        RefreshDriveLetters();
+    }
+
+    [RelayCommand]
+    private void UnmountSelected()
+    {
+        if (SelectedVolume == null || !SelectedVolume.IsMounted)
         {
-            SelectedVolume.IsMounted = false;
-            SelectedVolume.MountedDriveLetter = string.Empty;
-            SafetyStatusText = "安全にアンマウント完了";
-            AddLog("INFO", $"ドライブ {letter}: を安全にアンマウントしました。");
-            RefreshDriveLetters();
+            return;
         }
-        else
+
+        bool ok = _mountManager.Unmount(SelectedVolume.MountedDriveLetter, out string msg);
+        if (!ok)
         {
-            MessageBox.Show($"アンマウントに失敗しました:\n{error}", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(msg, "アンマウントエラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
+
+        SelectedVolume.IsMounted = false;
+        SelectedVolume.MountedDriveText = string.Empty;
+        SelectedVolume.MountedDriveLetter = '\0';
+        StatusBarText = "安全にアンマウントしました";
+        RefreshDriveLetters();
     }
 
     [RelayCommand]
@@ -399,85 +418,147 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        string path = $"{SelectedVolume.MountedDriveLetter}\\";
-        if (Directory.Exists(path))
+        if (Directory.Exists(SelectedVolume.MountedDriveText))
         {
             Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = path,
+                Arguments = SelectedVolume.MountedDriveText,
                 UseShellExecute = true
             });
         }
     }
 
     [RelayCommand]
-    private void BrowseSelectedVolume()
+    private void OpenOverlayFolder()
     {
         if (SelectedVolume == null)
         {
             return;
         }
 
-        CurrentDirectoryItems.Clear();
-        CurrentBrowserPath = "/";
-
-        var allInodes = SelectedVolume.Volume.GetAllInodes();
-        var root = SelectedVolume.Volume.FindInodeByPath("/");
-
-        if (root != null && root.Children.Count > 0)
+        var store = new WriteOverlayStore(SelectedVolume.Volume.VolumeUuid);
+        Process.Start(new ProcessStartInfo
         {
-            foreach (var child in root.Children)
-            {
-                CurrentDirectoryItems.Add(child);
-            }
-        }
-        else
-        {
-            foreach (var (id, item) in allInodes)
-            {
-                if (id == SelectedVolume.Volume.RootInodeId) continue;
-                string name = string.IsNullOrWhiteSpace(item.Name) ? (item.IsDirectory ? $"Folder_{id}" : $"Document_{id}.dat") : item.Name;
-                CurrentDirectoryItems.Add(new ApfsDirEntry
-                {
-                    InodeId = id,
-                    Name = name,
-                    ItemType = item.ItemType,
-                    ModifiedTime = item.ModifiedTime
-                });
-            }
-        }
+            FileName = "explorer.exe",
+            Arguments = store.OverlayRootPath,
+            UseShellExecute = true
+        });
     }
 
     [RelayCommand]
-    private void ExportSelectedFile(ApfsDirEntry? entry)
+    private void ResetOverlayChanges()
     {
-        if (entry == null || SelectedVolume == null)
+        if (SelectedVolume == null)
         {
             return;
         }
 
-        if (entry.ItemType == ApfsItemType.Directory)
+        var confirm = MessageBox.Show(
+            $"ボリューム「{SelectedVolume.VolumeName}」のローカル仮想書き込みオーバーレイ差分をすべて削除しますか？\n（物理 APFS ドライブのデータには影響しません）",
+            "オーバーレイ初期化確認",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes)
         {
-            // ディレクトリ移動
-            string nextPath = Path.Combine(CurrentBrowserPath, entry.Name).Replace('\\', '/');
-            var dirInode = SelectedVolume.Volume.FindInodeByPath(nextPath);
-            if (dirInode != null)
-            {
-                CurrentBrowserPath = nextPath;
-                CurrentDirectoryItems.Clear();
-                foreach (var child in dirInode.Children)
-                {
-                    CurrentDirectoryItems.Add(child);
-                }
-            }
             return;
         }
 
+        var store = new WriteOverlayStore(SelectedVolume.Volume.VolumeUuid);
+        store.ResetAll();
+        AddLog("INFO", $"ボリューム '{SelectedVolume.VolumeName}' のオーバーレイ差分を初期化しました。");
+        StatusBarText = "オーバーレイ差分を初期化しました";
+    }
+
+    [RelayCommand]
+    private void NavigateRoot()
+    {
+        if (CurrentBrowserPath == "/")
+        {
+            return;
+        }
+
+        _navBackStack.Push(CurrentBrowserPath);
+        CurrentBrowserPath = "/";
+        LoadCurrentDirectory();
+    }
+
+    [RelayCommand]
+    private void NavigateUp()
+    {
+        if (CurrentBrowserPath == "/")
+        {
+            return;
+        }
+
+        _navBackStack.Push(CurrentBrowserPath);
+        string trimmed = CurrentBrowserPath.TrimEnd('/');
+        int slash = trimmed.LastIndexOf('/');
+        CurrentBrowserPath = slash <= 0 ? "/" : trimmed.Substring(0, slash);
+        LoadCurrentDirectory();
+    }
+
+    [RelayCommand]
+    private void NavigateBack()
+    {
+        if (_navBackStack.Count == 0)
+        {
+            return;
+        }
+
+        CurrentBrowserPath = _navBackStack.Pop();
+        LoadCurrentDirectory();
+    }
+
+    [RelayCommand]
+    private void OpenBrowserItem(BrowserEntryItem? item)
+    {
+        if (item == null || SelectedVolume == null || item.ItemType != ApfsItemType.Directory)
+        {
+            return;
+        }
+
+        _navBackStack.Push(CurrentBrowserPath);
+        CurrentBrowserPath = CurrentBrowserPath == "/"
+            ? "/" + item.Name
+            : CurrentBrowserPath + "/" + item.Name;
+
+        LoadCurrentDirectory();
+    }
+
+    [RelayCommand]
+    private async Task ExportEntryAsync(BrowserEntryItem? item)
+    {
+        if (item == null || SelectedVolume == null || IsBusyExporting)
+        {
+            return;
+        }
+
+        if (item.ItemType == ApfsItemType.Directory)
+        {
+            await ExportFolderEntryAsync(item);
+            return;
+        }
+
+        await ExportFileEntryAsync(item);
+    }
+
+    [RelayCommand]
+    private void CancelExport()
+    {
+        _exportCts?.Cancel();
+    }
+
+    [RelayCommand]
+    private void ClearLogs() => Logs.Clear();
+
+    private async Task ExportFileEntryAsync(BrowserEntryItem item)
+    {
         var saveDlg = new SaveFileDialog
         {
-            Title = "ファイルを抽出して保存",
-            FileName = entry.Name
+            Title = "APFS ファイルを保存",
+            FileName = item.Name
         };
 
         if (saveDlg.ShowDialog() != true)
@@ -485,64 +566,220 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        string fullPath = Path.Combine(CurrentBrowserPath, entry.Name).Replace('\\', '/');
-        var inode = SelectedVolume.Volume.FindInodeByPath(fullPath);
+        ApfsInode? inode = SelectedVolume!.Volume.GetInode(item.InodeId);
         if (inode == null)
         {
-            MessageBox.Show("ファイルの取得に失敗しました。", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("対象ファイルの Inode を取得できませんでした。", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
+        await RunExportTaskAsync(async (progress, ct) =>
+        {
+            await ApfsExporter.ExportFileAsync(SelectedVolume.Volume, inode, saveDlg.FileName, progress, ct);
+            AddLog("INFO", $"ファイル抽出完了: {saveDlg.FileName}");
+        });
+    }
+
+    private async Task ExportFolderEntryAsync(BrowserEntryItem item)
+    {
+        var folderDlg = new OpenFolderDialog
+        {
+            Title = $"フォルダ「{item.Name}」の保存先を選択"
+        };
+
+        if (folderDlg.ShowDialog() != true)
+        {
+            return;
+        }
+
+        string destDir = Path.Combine(folderDlg.FolderName, item.Name);
+
+        await RunExportTaskAsync(async (progress, ct) =>
+        {
+            int count = await ApfsExporter.ExportDirectoryAsync(SelectedVolume!.Volume, item.InodeId, destDir, progress, ct);
+            AddLog("INFO", $"フォルダ抽出完了: {destDir} ({count:N0} ファイル)");
+        });
+    }
+
+    private async Task RunExportTaskAsync(Func<IProgress<ExportProgress>, CancellationToken, Task> action)
+    {
+        IsBusyExporting = true;
+        ExportProgressPercent = 0;
+        ExportStatusText = "抽出準備中...";
+        _exportCts = new CancellationTokenSource();
+
+        var progress = new Progress<ExportProgress>(p =>
+        {
+            ExportProgressPercent = p.TotalBytes > 0 ? Math.Clamp((double)p.BytesCopied * 100.0 / p.TotalBytes, 0, 100) : 100;
+            ExportStatusText = $"抽出中: {p.CurrentItem} ({ByteSizeConverter.FormatBytes((ulong)Math.Max(0, p.BytesCopied))})";
+        });
+
         try
         {
-            byte[] fileBuf = new byte[inode.Size];
-            int read = SelectedVolume.Volume.ReadFileData(inode, 0, fileBuf);
-            File.WriteAllBytes(saveDlg.FileName, fileBuf.AsSpan(0, read).ToArray());
-            AddLog("INFO", $"ファイルを抽出しました: {saveDlg.FileName} ({read} bytes)");
+            await action(progress, _exportCts.Token);
+            StatusBarText = "抽出が完了しました";
             MessageBox.Show("ファイルの抽出が完了しました！", "完了", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (OperationCanceledException)
+        {
+            AddLog("WARN", "ファイル抽出がキャンセルされました。");
+            StatusBarText = "抽出キャンセル";
         }
         catch (Exception ex)
         {
-            AddLog("ERROR", $"ファイル抽出エラー: {ex.Message}");
-            MessageBox.Show($"抽出中にエラーが発生しました: {ex.Message}", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            AddLog("ERROR", $"抽出エラー: {ex.Message}");
+            StatusBarText = "抽出エラー";
+            MessageBox.Show($"抽出中にエラーが発生しました:\n{ex.Message}", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            IsBusyExporting = false;
+            ExportStatusText = string.Empty;
+            _exportCts.Dispose();
+            _exportCts = null;
+        }
+    }
+
+    private void LoadCurrentDirectory()
+    {
+        _allCurrentEntries.Clear();
+        BrowserItems.Clear();
+
+        if (SelectedVolume == null || SelectedVolume.IsEncrypted)
+        {
+            return;
+        }
+
+        var volume = SelectedVolume.Volume;
+        ApfsInode? dirInode = volume.FindInodeByPath(CurrentBrowserPath);
+
+        if (dirInode == null || !dirInode.IsDirectory)
+        {
+            return;
+        }
+
+        var entries = volume.ListDirectory(dirInode.InodeId);
+
+        foreach (var entry in entries)
+        {
+            ApfsInode? childInode = volume.GetInode(entry.InodeId);
+            _allCurrentEntries.Add(new BrowserEntryItem
+            {
+                InodeId = entry.InodeId,
+                Name = entry.Name,
+                ItemType = entry.ItemType,
+                SizeBytes = childInode?.Size ?? 0,
+                ModifiedTime = childInode?.ModifiedTime ?? entry.ModifiedTime,
+                IsHidden = entry.IsHidden || childInode?.IsHidden == true,
+                IsCompressed = childInode?.IsCompressed == true
+            });
+        }
+
+        ApplyBrowserFilter();
+    }
+
+    private void ApplyBrowserFilter()
+    {
+        BrowserItems.Clear();
+        string query = SearchKeyword.Trim();
+
+        foreach (var item in _allCurrentEntries)
+        {
+            if (!ShowHiddenFiles && item.IsHidden)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(query) && !item.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            BrowserItems.Add(item);
+        }
+    }
+
+    private void UpdateDiagnostics(VolumeCardItem? item)
+    {
+        DiagnosticItems.Clear();
+
+        if (item == null)
+        {
+            return;
+        }
+
+        var c = item.Container;
+        var v = item.Volume;
+
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "整合性ステータス", c.Health.ToString()));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "コンテナ UUID", c.ContainerUuid.ToString()));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "ブロックサイズ", $"{c.BlockSize:N0} Bytes"));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "アクティブ XID / Block", $"XID={c.ActiveXid} (Block #{c.ActiveSuperblockBlock})"));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "総ブロック / 空きブロック", $"{c.TotalBlocks:N0} / {c.FreeBlocks:N0}"));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "Spaceman 物理ブロック", $"OID={c.SpacemanEphemeralOid} -> Block #{c.SpacemanPhysBlock}"));
+        DiagnosticItems.Add(new("コンテナ (NXSB)", "Container OMAP ブロック", $"Block #{c.ContainerOmapPhysBlock}"));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "ボリューム名", v.VolumeName));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "ボリューム UUID", v.VolumeUuid.ToString()));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "ロール / 大文字小文字", $"{v.RoleDisplayName} / {(v.IsCaseInsensitive ? "区別なし" : "区別あり")}"));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "暗号化状態", v.IsEncrypted ? "暗号化 (ロック中)" : "非暗号化 (読み取り可能)"));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "APSB Fletcher-64 検証", v.IsChecksumValid ? "正常 (一致)" : "警告 (不一致)"));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "ファイル / フォルダ数", $"{v.NumFiles:N0} / {v.NumDirectories:N0}"));
+        DiagnosticItems.Add(new("ボリューム (APSB)", "Volume OMAP / RootTree", $"OMAP=#{v.OmapPhysBlock}, RootVirt={v.RootTreeVirtOid} -> Phys=#{v.RootTreePhysBlock}"));
+        DiagnosticItems.Add(new("パーティション", "デバイスパス / 開始位置", $"{item.DevicePath} (Offset: {item.Partition.StartOffset:N0})"));
     }
 
     private void RefreshDriveLetters()
     {
         AvailableDriveLetters.Clear();
         var letters = ApfsMountManager.GetAvailableDriveLetters();
-        foreach (var c in letters)
+
+        foreach (char c in letters)
         {
             AvailableDriveLetters.Add(c);
         }
 
         if (AvailableDriveLetters.Count > 0 && !AvailableDriveLetters.Contains(SelectedDriveLetter))
         {
-            SelectedDriveLetter = AvailableDriveLetters.First();
+            SelectedDriveLetter = AvailableDriveLetters[0];
         }
+    }
+
+    private void ClearVolumesAndContainers()
+    {
+        SelectedVolume = null;
+        Volumes.Clear();
+
+        foreach (var container in _ownedContainers)
+        {
+            container.Dispose();
+        }
+
+        _ownedContainers.Clear();
     }
 
     private void AddLog(string level, string message)
     {
-        Application.Current.Dispatcher.Invoke(() =>
+        var disp = Application.Current?.Dispatcher;
+        if (disp == null)
         {
-            Logs.Insert(0, new LogItem
-            {
-                Time = DateTime.Now.ToString("HH:mm:ss"),
-                Level = level,
-                Message = message
-            });
+            return;
+        }
 
-            if (Logs.Count > 200)
+        disp.Invoke(() =>
+        {
+            Logs.Insert(0, new LogEntryItem(DateTime.Now.ToString("HH:mm:ss"), level, message));
+            if (Logs.Count > 300)
             {
                 Logs.RemoveAt(Logs.Count - 1);
             }
         });
     }
 
-    private void OnLogReceived(string level, string message)
+    public void Shutdown()
     {
-        AddLog(level, message);
+        _exportCts?.Cancel();
+        AppSettingsService.Save(_settings);
+        _mountManager.Dispose();
+        ClearVolumesAndContainers();
     }
 }

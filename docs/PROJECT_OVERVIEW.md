@@ -1,68 +1,70 @@
-# KanoAyu APFS Mount プロジェクト概要
+# KanoAyu APFS Mount v2.0.0 プロジェクト概要
 
-## 1. プロジェクト目的
-macOS環境でフォーマットされたAPFSストレージ（Mac用外付けSSD/HDD、バックアップ用ドライブ、USBメモリ等）をWindows PCに接続した際、Windows標準では認識できずアクセスできないという課題を解決する。
-本プロジェクトでは、読み取りだけでなく書き込みにも対応しつつ、CoW（Copy-on-Write）やトランザクション整合性を厳守した多層セーフガードにより「大切なSSD/HDDが絶対に壊れない」安全・安心なマウント環境を提供する。
+## 1. プロジェクトの位置づけ
+「KanoAyu APFS Mount」は、Mac で使用している外付け APFS SSD/HDD やディスクイメージを Windows PC 上でそのままドライブレター（`Z:\` 等）としてマウント、または内蔵エクスプローラーから高速に閲覧・抽出するための Windows ネイティブ GUI ツールである。
+
+v2.0.0 では旧版の設計上の欠陥をすべて刷新し、Apple 公式 APFS 仕様書に基づく仮想オブジェクトマップ（OMAP）解決とオンデマンド B-Tree 検索エンジンを一から実装した。
 
 ---
 
 ## 2. システムアーキテクチャ
 
-```
-+-------------------------------------------------------------+
-|               KanoAyu APFS Mount (WPF GUI)                  |
-|  - ドライブ自動スキャン     - マウント / アンマウント制御    |
-|  - 内蔵ファイルブラウザ    - リアルタイム整合性ログモニター   |
-+-------------------------------------------------------------+
-                              |
-                              v
-+-------------------------------------------------------------+
-|              KanoAyuApfsMount.Core (エンジン)                |
-|  +---------------------+   +-----------------------------+  |
-|  |   APFS Parser Layer |   |      ApfsSafetyGuard        |  |
-|  | - Container (NXSB)  |   | - 非互換フラグ検知          |  |
-|  | - Volume (APFS)     |   | - 暗号化保護                |  |
-|  | - Object Map (OMAP) |   | - 破損スーパーブロック検知  |  |
-|  | - B-Tree / Inode    |   +-----------------------------+  |
-|  +---------------------+   +-----------------------------+  |
-|                            |      CoWBlockManager        |  |
-|  +---------------------+   | - トランザクションコミット  |  |
-|  |   Fletcher64 Engine |   | - Fletcher64自動再計算      |  |
-|  +---------------------+   +-----------------------------+  |
-+-------------------------------------------------------------+
-                              |
-       +----------------------+----------------------+
-       |                                             |
-       v                                             v
-+-----------------------------+               +--------------+
-| DokanNet (仮想VFSブリッジ)  |               | Raw Disk I/O |
-|  - ドライブレター割り当て   |               | Physical /   |
-|  - Windows エクスプローラー |               | File Image   |
-+-----------------------------+               +--------------+
+```mermaid
+flowchart TD
+    UI["KanoAyuApfsMount.App (WPF Dark Modern UI)"]
+    VM["MainViewModel / AppSettingsService"]
+    MM["ApfsMountManager / ApfsDokanOperations"]
+    EXP["ApfsExporter (512KB Streaming Extractor)"]
+    OV["WriteOverlayStore (Non-Destructive CoW Sandbox)"]
+    VOL["ApfsVolume / DecmpfsDecompressor (Zlib & LZVN)"]
+    BT["ApfsFsBTree / ApfsObjectMap (O(log N) Binary Search)"]
+    CONT["ApfsContainer (Checkpoint Ring & Fletcher-64 & Spaceman)"]
+    CACHE["BlockCache (Thread-Safe 16MB LRU Cache)"]
+    DISK["PhysicalDiskDevice (GENERIC_READ Only) / FileDiskDevice"]
+
+    UI --> VM
+    VM --> MM
+    VM --> EXP
+    MM --> OV
+    MM --> VOL
+    EXP --> VOL
+    VOL --> BT
+    BT --> CONT
+    CONT --> CACHE
+    CACHE --> DISK
 ```
 
 ---
 
 ## 3. ディレクトリ構成
-```
+
+```text
 d:\Org_Apps\KanoAyu APFS Mount\
 ├── src\
-│   ├── KanoAyuApfsMount.App\       # WPF GUI アプリケーション
-│   │   ├── Models\                 # UIモデル (DisplayVolumeItem, LogItem)
-│   │   ├── ViewModels\             # MVVM ViewModel (MainViewModel)
-│   │   ├── MainWindow.xaml         # メイン画面デザイン (Dark Modern Theme)
-│   │   └── MainWindow.xaml.cs
-│   └── KanoAyuApfsMount.Core\      # APFSコアライブラリ
-│       ├── Checksum\               # Fletcher64チェックサム計算
-│       ├── Enums\                  # MountMode, ApfsItemType, IntegrityStatus
-│       ├── IO\                     # IDiskDevice, PhysicalDiskDevice, FileDiskDevice, PartitionScanner, DriveEnumerator
-│       ├── Parser\                 # ApfsContainer, ApfsVolume, ApfsBTree, ApfsObjectMap, ApfsInode
-│       ├── SafeGuard\              # ApfsSafetyGuard, CoWBlockManager
-│       ├── Structs\                # APFSバイナリ構造体・定数
-│       └── Vfs\                    # ApfsDokanOperations, ApfsMountManager
+│   ├── KanoAyuApfsMount.Core\           # APFS コアエンジン (.NET 10)
+│   │   ├── Checksum\Fletcher64.cs       # Fletcher-64 チェックサム検証
+│   │   ├── Enums\ApfsEnums.cs           # 明確な意図を持つ列挙型定義
+│   │   ├── Export\ApfsExporter.cs       # 省メモリストリーミング抽出器
+│   │   ├── IO\                          # 読み取り専用ディスクI/O・GPTスキャナ・LRUキャッシュ
+│   │   ├── Parser\                      # Container, OMAP, FS B-Tree, Volume, Decmpfs(Zlib/LZVN)
+│   │   ├── SafeGuard\WriteOverlayStore.cs # 非破壊ローカル書き込みオーバーレイ層
+│   │   ├── Structs\ApfsConstants.cs     # Apple APFS 仕様定数
+│   │   └── Vfs\                         # Dokan 2.3 VFS 実装 & SHA-256検証付きランタイム導入支援
+│   └── KanoAyuApfsMount.App\            # WPF デスクトップ GUI (.NET 10 Windows)
+│       ├── Converters\UiConverters.cs   # UI バインディングコンバータ群
+│       ├── Models\UiModels.cs           # ボリュームカード・ファイル一覧・診断モデル
+│       ├── Services\AppSettingsService.cs # JSON設定 & HKCUレジストリ管理
+│       ├── ViewModels\MainViewModel.cs  # メイン画面 MVVM ロジック
+│       ├── MainWindow.xaml(.cs)         # ダークモダン UI
+│       └── app.manifest                 # 管理者昇格・PerMonitorV2 DPI 設定
 ├── tests\
-│   └── KanoAyuApfsMount.Tests\     # xUnit単体テストプロジェクト
-├── docs\                           # ドキュメント一式
-├── KanoAyuApfsMount.slnx           # ソリューションファイル
-└── Readme.txt                      # アプリ配布用説明書
+│   └── KanoAyuApfsMount.Tests\          # xUnit 単体・合成イメージ・実機検証テスト
+├── installer\
+│   └── KanoAyuApfsMount.iss             # Inno Setup 6 インストーラースクリプト
+├── docs\                                # 要件定義・概要・仕様・設定レジストリ・作業ステータス
+├── dist\                                # インストーラー & 配布用 ZIP パッケージ出力先
+├── Readme.txt                           # 配布用取扱説明書
+├── LICENSE                              # MIT ライセンス & OSS 表記
+├── reset_settings.bat                   # 設定・オーバーレイ初期化バッチ (Shift-JIS)
+└── uninstall.bat                        # 完全アンインストールバッチ (Shift-JIS)
 ```
