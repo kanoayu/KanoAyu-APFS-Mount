@@ -178,23 +178,22 @@ public sealed class ApfsDokanOperations : IDokanOperations
             return DokanResult.FileNotFound;
         }
 
-        bool wantsWrite = (access & WriteAccessMask) != 0 ||
-            mode is FileMode.Create or FileMode.CreateNew or FileMode.Truncate or FileMode.Append;
-
-        if (!wantsWrite && !hasOvFile)
+        if (mode is FileMode.Create or FileMode.CreateNew or FileMode.Truncate)
         {
-            info.Context = new HandleContext(normPath, baseInode, null, false);
-            return DokanResult.Success;
+            string createdPath = _overlay!.CreateEmptyOverlayFile(normPath);
+            info.Context = new HandleContext(normPath, baseInode, createdPath, false);
+            return mode == FileMode.Create && exists ? DokanResult.AlreadyExists : DokanResult.Success;
         }
 
-        string writablePath = hasOvFile ? localPath : _overlay!.EnsureWritableCopy(normPath, _volume, baseInode);
-        if (mode is FileMode.Create or FileMode.Truncate)
+        // 遅延 CoW: Open / OpenOrCreate では元ファイルをコピーせず、実際の WriteFile / SetEndOfFile 時まで先送りする
+        string? overlayPath = hasOvFile ? localPath : null;
+        if (!exists && mode == FileMode.OpenOrCreate)
         {
-            using var trunc = new FileStream(writablePath, FileMode.Truncate, System.IO.FileAccess.Write, FileShare.ReadWrite);
+            overlayPath = _overlay!.CreateEmptyOverlayFile(normPath);
         }
 
-        info.Context = new HandleContext(normPath, baseInode, writablePath, false);
-        return mode == FileMode.Create && exists ? DokanResult.AlreadyExists : DokanResult.Success;
+        info.Context = new HandleContext(normPath, baseInode, overlayPath, false);
+        return DokanResult.Success;
     }
 
     public void Cleanup(string fileName, IDokanFileInfo info)
@@ -250,6 +249,10 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
         var ctx = info.Context as HandleContext;
         string path = ctx?.LocalOverlayPath ?? _overlay.EnsureWritableCopy(fileName, _volume, ctx?.BaseInode);
+        if (ctx != null && ctx.LocalOverlayPath == null)
+        {
+            ctx.LocalOverlayPath = path;
+        }
 
         using var fs = new FileStream(path, FileMode.OpenOrCreate, System.IO.FileAccess.Write, FileShare.ReadWrite);
         long writePos = info.WriteToEndOfFile ? fs.Length : offset;
@@ -407,6 +410,11 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
         var ctx = info.Context as HandleContext;
         string path = ctx?.LocalOverlayPath ?? _overlay.EnsureWritableCopy(fileName, _volume, ctx?.BaseInode);
+        if (ctx != null && ctx.LocalOverlayPath == null)
+        {
+            ctx.LocalOverlayPath = path;
+        }
+
         using var fs = new FileStream(path, FileMode.OpenOrCreate, System.IO.FileAccess.Write, FileShare.ReadWrite);
         fs.SetLength(length);
         return DokanResult.Success;
@@ -485,8 +493,8 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
     public NtStatus Mounted(string mountPoint, IDokanFileInfo info)
     {
-        _log?.Invoke("INFO", $"ドライブ {mountPoint} が Windows に正常マウントされました。");
         _onMounted?.Invoke(mountPoint);
+        _log?.Invoke("INFO", $"ドライブ {mountPoint} が Windows に正常マウントされました。");
         return DokanResult.Success;
     }
 
@@ -651,7 +659,7 @@ public sealed class ApfsDokanOperations : IDokanOperations
     {
         public string VirtualPath { get; } = path;
         public ApfsInode? BaseInode { get; } = baseInode;
-        public string? LocalOverlayPath { get; } = localOverlayPath;
+        public string? LocalOverlayPath { get; set; } = localOverlayPath;
         public bool IsDirectory { get; } = isDir;
     }
 }

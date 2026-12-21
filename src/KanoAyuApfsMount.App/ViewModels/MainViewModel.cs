@@ -8,6 +8,7 @@ using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KanoAyuApfsMount.App.Converters;
@@ -32,6 +33,7 @@ public partial class MainViewModel : ObservableObject
     private readonly List<BrowserEntryItem> _allCurrentEntries = [];
     private AppSettings _settings;
     private CancellationTokenSource? _exportCts;
+    private int _dirLoadVersion;
 
     [ObservableProperty]
     private ObservableCollection<VolumeCardItem> _volumes = [];
@@ -49,7 +51,14 @@ public partial class MainViewModel : ObservableObject
     private MountMode _selectedMountMode = MountMode.ReadOnly;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotBusy))]
     private bool _isScanning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotBusy))]
+    private bool _isMountBusy;
+
+    public bool IsNotBusy => !IsScanning && !IsMountBusy;
 
     [ObservableProperty]
     private bool _isBusyExporting;
@@ -114,7 +123,7 @@ public partial class MainViewModel : ObservableObject
         _navBackStack.Clear();
         CurrentBrowserPath = "/";
         UpdateDiagnostics(value);
-        LoadCurrentDirectory();
+        _ = LoadCurrentDirectoryAsync();
     }
 
     partial void OnSearchKeywordChanged(string value) => ApplyBrowserFilter();
@@ -181,7 +190,7 @@ public partial class MainViewModel : ObservableObject
         StatusBarText = "物理ドライブをスキャン中...";
         AddLog("INFO", "接続中の物理ストレージから APFS コンテナを検索しています...");
 
-        _mountManager.UnmountAll();
+        await _mountManager.UnmountAllAsync();
         ClearVolumesAndContainers();
 
         var foundCards = new List<VolumeCardItem>();
@@ -202,7 +211,7 @@ public partial class MainViewModel : ObservableObject
             Volumes.Add(card);
         }
 
-        RefreshDriveLetters();
+        await RefreshDriveLettersAsync();
         IsScanning = false;
         StatusBarText = $"スキャン完了 ({Volumes.Count} ボリューム検出)";
         AddLog("INFO", $"スキャン完了: {Volumes.Count} 個の APFS ボリュームを検出しました。");
@@ -338,6 +347,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task MountSelectedAsync()
     {
+        if (IsMountBusy)
+        {
+            return;
+        }
+
         if (SelectedVolume == null)
         {
             MessageBox.Show("マウントする APFS ボリュームを選択してください。", "情報", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -356,58 +370,84 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        RefreshDriverStatus();
-        if (!IsDokanReady)
+        IsMountBusy = true;
+
+        try
         {
-            await InstallDokanDriverAsync();
+            RefreshDriverStatus();
             if (!IsDokanReady)
             {
+                await InstallDokanDriverAsync();
+                if (!IsDokanReady)
+                {
+                    return;
+                }
+            }
+
+            VolumeCardItem targetVol = SelectedVolume;
+            char driveLetter = SelectedDriveLetter;
+            MountMode mode = SelectedMountMode;
+
+            StatusBarText = $"{driveLetter}:\\ へマウント中...";
+            var result = await _mountManager.MountAsync(targetVol.Volume, driveLetter, mode);
+
+            if (!result.Success)
+            {
+                StatusBarText = "マウント失敗";
+                MessageBox.Show(result.Message, "マウントエラー", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
+
+            targetVol.IsMounted = true;
+            targetVol.MountedDriveLetter = driveLetter;
+            targetVol.MountedDriveText = $"{driveLetter}:\\";
+
+            _settings.PreferredDriveLetter = driveLetter.ToString();
+            _settings.DefaultMountMode = mode;
+            AppSettingsService.Save(_settings);
+
+            StatusBarText = $"マウント中: {targetVol.VolumeName} ({driveLetter}:\\ - {mode})";
+            await RefreshDriveLettersAsync();
         }
-
-        StatusBarText = $"{SelectedDriveLetter}:\\ へマウント中...";
-        var result = await _mountManager.MountAsync(SelectedVolume.Volume, SelectedDriveLetter, SelectedMountMode);
-
-        if (!result.Success)
+        finally
         {
-            StatusBarText = "マウント失敗";
-            MessageBox.Show(result.Message, "マウントエラー", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
+            IsMountBusy = false;
         }
-
-        SelectedVolume.IsMounted = true;
-        SelectedVolume.MountedDriveLetter = SelectedDriveLetter;
-        SelectedVolume.MountedDriveText = $"{SelectedDriveLetter}:\\";
-
-        _settings.PreferredDriveLetter = SelectedDriveLetter.ToString();
-        _settings.DefaultMountMode = SelectedMountMode;
-        AppSettingsService.Save(_settings);
-
-        StatusBarText = $"マウント中: {SelectedVolume.VolumeName} ({SelectedDriveLetter}:\\ - {SelectedMountMode})";
-        RefreshDriveLetters();
     }
 
     [RelayCommand]
-    private void UnmountSelected()
+    private async Task UnmountSelectedAsync()
     {
-        if (SelectedVolume == null || !SelectedVolume.IsMounted)
+        if (IsMountBusy || SelectedVolume == null || !SelectedVolume.IsMounted)
         {
             return;
         }
 
-        bool ok = _mountManager.Unmount(SelectedVolume.MountedDriveLetter, out string msg);
-        if (!ok)
-        {
-            MessageBox.Show(msg, "アンマウントエラー", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
+        IsMountBusy = true;
+        VolumeCardItem targetVol = SelectedVolume;
+        char letter = targetVol.MountedDriveLetter;
 
-        SelectedVolume.IsMounted = false;
-        SelectedVolume.MountedDriveText = string.Empty;
-        SelectedVolume.MountedDriveLetter = '\0';
-        StatusBarText = "安全にアンマウントしました";
-        RefreshDriveLetters();
+        try
+        {
+            StatusBarText = $"{letter}:\\ をアンマウント中...";
+            var result = await _mountManager.UnmountAsync(letter);
+
+            targetVol.IsMounted = false;
+            targetVol.MountedDriveText = string.Empty;
+            targetVol.MountedDriveLetter = '\0';
+
+            StatusBarText = result.Success ? "安全にアンマウントしました" : "アンマウント完了待ちタイムアウト";
+            await RefreshDriveLettersAsync();
+
+            if (!result.Success)
+            {
+                MessageBox.Show(result.Message, "アンマウント警告", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            IsMountBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -481,7 +521,7 @@ public partial class MainViewModel : ObservableObject
 
         _navBackStack.Push(CurrentBrowserPath);
         CurrentBrowserPath = "/";
-        LoadCurrentDirectory();
+        _ = LoadCurrentDirectoryAsync();
     }
 
     [RelayCommand]
@@ -496,7 +536,7 @@ public partial class MainViewModel : ObservableObject
         string trimmed = CurrentBrowserPath.TrimEnd('/');
         int slash = trimmed.LastIndexOf('/');
         CurrentBrowserPath = slash <= 0 ? "/" : trimmed.Substring(0, slash);
-        LoadCurrentDirectory();
+        _ = LoadCurrentDirectoryAsync();
     }
 
     [RelayCommand]
@@ -508,7 +548,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         CurrentBrowserPath = _navBackStack.Pop();
-        LoadCurrentDirectory();
+        _ = LoadCurrentDirectoryAsync();
     }
 
     [RelayCommand]
@@ -524,7 +564,7 @@ public partial class MainViewModel : ObservableObject
             ? "/" + item.Name
             : CurrentBrowserPath + "/" + item.Name;
 
-        LoadCurrentDirectory();
+        _ = LoadCurrentDirectoryAsync();
     }
 
     [RelayCommand]
@@ -640,41 +680,64 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private void LoadCurrentDirectory()
+    private async Task LoadCurrentDirectoryAsync()
     {
+        int myVersion = Interlocked.Increment(ref _dirLoadVersion);
         _allCurrentEntries.Clear();
         BrowserItems.Clear();
 
-        if (SelectedVolume == null || SelectedVolume.IsEncrypted)
+        VolumeCardItem? selected = SelectedVolume;
+        string targetPath = CurrentBrowserPath;
+
+        if (selected == null || selected.IsEncrypted)
         {
             return;
         }
 
-        var volume = SelectedVolume.Volume;
-        ApfsInode? dirInode = volume.FindInodeByPath(CurrentBrowserPath);
+        ApfsVolume volume = selected.Volume;
 
-        if (dirInode == null || !dirInode.IsDirectory)
+        List<BrowserEntryItem> loaded = await Task.Run(() =>
         {
-            return;
-        }
+            var items = new List<BrowserEntryItem>();
+            ApfsInode? dirInode = volume.FindInodeByPath(targetPath);
 
-        var entries = volume.ListDirectory(dirInode.InodeId);
-
-        foreach (var entry in entries)
-        {
-            ApfsInode? childInode = volume.GetInode(entry.InodeId);
-            _allCurrentEntries.Add(new BrowserEntryItem
+            if (dirInode == null || !dirInode.IsDirectory)
             {
-                InodeId = entry.InodeId,
-                Name = entry.Name,
-                ItemType = entry.ItemType,
-                SizeBytes = childInode?.Size ?? 0,
-                ModifiedTime = childInode?.ModifiedTime ?? entry.ModifiedTime,
-                IsHidden = entry.IsHidden || childInode?.IsHidden == true,
-                IsCompressed = childInode?.IsCompressed == true
-            });
+                return items;
+            }
+
+            var entries = volume.ListDirectory(dirInode.InodeId);
+
+            foreach (var entry in entries)
+            {
+                if (Volatile.Read(ref _dirLoadVersion) != myVersion)
+                {
+                    return items;
+                }
+
+                ApfsInode? childInode = volume.GetInode(entry.InodeId);
+                items.Add(new BrowserEntryItem
+                {
+                    InodeId = entry.InodeId,
+                    Name = entry.Name,
+                    ItemType = entry.ItemType,
+                    SizeBytes = childInode?.Size ?? 0,
+                    ModifiedTime = childInode?.ModifiedTime ?? entry.ModifiedTime,
+                    IsHidden = entry.IsHidden || childInode?.IsHidden == true,
+                    IsCompressed = childInode?.IsCompressed == true
+                });
+            }
+
+            return items;
+        });
+
+        if (Volatile.Read(ref _dirLoadVersion) != myVersion)
+        {
+            return;
         }
 
+        _allCurrentEntries.Clear();
+        _allCurrentEntries.AddRange(loaded);
         ApplyBrowserFilter();
     }
 
@@ -730,8 +793,19 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshDriveLetters()
     {
-        AvailableDriveLetters.Clear();
         var letters = ApfsMountManager.GetAvailableDriveLetters();
+        ApplyDriveLetters(letters);
+    }
+
+    private async Task RefreshDriveLettersAsync()
+    {
+        var letters = await Task.Run(ApfsMountManager.GetAvailableDriveLetters);
+        ApplyDriveLetters(letters);
+    }
+
+    private void ApplyDriveLetters(List<char> letters)
+    {
+        AvailableDriveLetters.Clear();
 
         foreach (char c in letters)
         {
@@ -760,14 +834,17 @@ public partial class MainViewModel : ObservableObject
     private void AddLog(string level, string message)
     {
         var disp = Application.Current?.Dispatcher;
-        if (disp == null)
+        if (disp == null || disp.HasShutdownStarted || disp.HasShutdownFinished)
         {
             return;
         }
 
-        disp.Invoke(() =>
+        string timestamp = DateTime.Now.ToString("HH:mm:ss");
+
+        // 非同期 BeginInvoke を使うことで Dokan コールバックスレッドを絶対にブロックしない
+        _ = disp.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            Logs.Insert(0, new LogEntryItem(DateTime.Now.ToString("HH:mm:ss"), level, message));
+            Logs.Insert(0, new LogEntryItem(timestamp, level, message));
             if (Logs.Count > 300)
             {
                 Logs.RemoveAt(Logs.Count - 1);
@@ -775,11 +852,12 @@ public partial class MainViewModel : ObservableObject
         });
     }
 
-    public void Shutdown()
+    public async Task ShutdownAsync()
     {
         _exportCts?.Cancel();
         AppSettingsService.Save(_settings);
-        _mountManager.Dispose();
+        await _mountManager.UnmountAllAsync();
         ClearVolumesAndContainers();
+        DokanHost.Shutdown();
     }
 }

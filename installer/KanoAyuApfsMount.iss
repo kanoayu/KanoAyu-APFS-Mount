@@ -1,6 +1,6 @@
 ﻿; Inno Setup 6 Script for KanoAyu APFS Mount v2.0.0
 #define MyAppName "KanoAyu APFS Mount"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "KanoAyu / Hiyorin"
 #define MyAppExeName "KanoAyuApfsMount.App.exe"
 #define MyStartMenuGroup "かのあゆTools"

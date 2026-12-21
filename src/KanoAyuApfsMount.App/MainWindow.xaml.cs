@@ -10,6 +10,9 @@ namespace KanoAyuApfsMount.App;
 [SupportedOSPlatform("windows")]
 public partial class MainWindow : Window
 {
+    private bool _isShuttingDown;
+    private bool _isShutdownComplete;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -28,11 +31,37 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Window_Closing(object sender, CancelEventArgs e)
+    private async void Window_Closing(object sender, CancelEventArgs e)
     {
-        if (DataContext is MainViewModel vm)
+        if (_isShutdownComplete)
         {
-            vm.Shutdown();
+            return;
+        }
+
+        if (DataContext is not MainViewModel vm)
+        {
+            return;
+        }
+
+        // UI メッセージポンプを生かしたまま非同期で全アンマウントを完了させる
+        e.Cancel = true;
+
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _isShuttingDown = true;
+        IsEnabled = false;
+
+        try
+        {
+            await vm.ShutdownAsync();
+        }
+        finally
+        {
+            _isShutdownComplete = true;
+            Close();
         }
     }
 }

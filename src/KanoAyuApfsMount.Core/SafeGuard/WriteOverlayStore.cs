@@ -91,6 +91,26 @@ public sealed class WriteOverlayStore
         return Directory.Exists(localPath);
     }
 
+    public string CreateEmptyOverlayFile(string virtualPath)
+    {
+        string norm = NormalizePath(virtualPath);
+        string localPath = MapToLocalPath(norm);
+
+        lock (_syncLock)
+        {
+            RemoveDeletedFlag(norm);
+
+            string? parentDir = Path.GetDirectoryName(localPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            using var fs = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+            return localPath;
+        }
+    }
+
     public string EnsureWritableCopy(string virtualPath, ApfsVolume baseVolume, ApfsInode? existingInode)
     {
         string norm = NormalizePath(virtualPath);

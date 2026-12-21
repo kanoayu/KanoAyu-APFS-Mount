@@ -4,7 +4,7 @@
         xmlns:viewModels="clr-namespace:KanoAyuApfsMount.App.ViewModels"
         xmlns:converters="clr-namespace:KanoAyuApfsMount.App.Converters"
         xmlns:enums="clr-namespace:KanoAyuApfsMount.Core.Enums;assembly=KanoAyuApfsMount.Core"
-        Title="KanoAyu APFS Mount v2.0 - Apple File System Mounter for Windows"
+        Title="KanoAyu APFS Mount v2.0.1 - Apple File System Mounter for Windows"
         Height="760" Width="1180"
         MinHeight="620" MinWidth="960"
         Background="#13161F"
@@ -132,7 +132,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="KanoAyu APFS Mount" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
                         <Border Background="#1E3A5F" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v2.0" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" />
+                            <TextBlock Text="v2.0.1" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="Apple APFS 仕様完全準拠・ハードウェア保護型 Windows マウンター＆エクスプローラー" FontSize="12" Foreground="{StaticResource TextSecondary}" />
@@ -149,8 +149,8 @@
                 </Border>
                 <Button Content="🔧 Dokan導入" Command="{Binding InstallDokanDriverCommand}" Style="{StaticResource SuccessButton}"
                         Visibility="{Binding IsDokanReady, Converter={StaticResource InvBoolToVis}}" Margin="0,0,8,0" />
-                <Button Content="🔄 ドライブ再スキャン" Command="{Binding ScanDrivesCommand}" Style="{StaticResource DarkButton}" Margin="0,0,8,0" />
-                <Button Content="📁 イメージを開く" Command="{Binding OpenDiskImageCommand}" Style="{StaticResource DarkButton}" />
+                <Button Content="🔄 ドライブ再スキャン" Command="{Binding ScanDrivesCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" Margin="0,0,8,0" />
+                <Button Content="📁 イメージを開く" Command="{Binding OpenDiskImageCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" />
             </StackPanel>
         </DockPanel>
 
@@ -171,8 +171,8 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <Button Content="🚀 マウント開始" Command="{Binding MountSelectedCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" />
-                    <Button Content="⏹️ アンマウント" Command="{Binding UnmountSelectedCommand}" Style="{StaticResource DangerButton}" Margin="0,0,8,0" />
+                    <Button Content="🚀 マウント開始" Command="{Binding MountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" />
+                    <Button Content="⏹️ アンマウント" Command="{Binding UnmountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DangerButton}" Margin="0,0,8,0" />
                     <Button Content="📂 エクスプローラー" Command="{Binding OpenInExplorerCommand}" Style="{StaticResource DarkButton}" Margin="0,0,8,0" />
                     <Button Content="🗂️ 差分フォルダ" Command="{Binding OpenOverlayFolderCommand}" Style="{StaticResource DarkButton}" ToolTip="仮想書き込みオーバーレイの保存先を開きます" Margin="0,0,6,0" />
                     <Button Content="🧹 差分消去" Command="{Binding ResetOverlayChangesCommand}" Style="{StaticResource DarkButton}" ToolTip="仮想書き込みオーバーレイの変更を初期化します" />
@@ -393,7 +393,7 @@
                     <TextBlock Text="{Binding StatusBarText}" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="12" />
                 </StackPanel>
 
-                <TextBlock Text="KanoAyu APFS Mount v2.0.0" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11.5" />
+                <TextBlock Text="KanoAyu APFS Mount v2.0.1" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11.5" />
             </DockPanel>
         </Border>
     </Grid>

@@ -39,7 +39,12 @@ public static class DokanRuntimeHelper
     {
         try
         {
-            using var dokan = new Dokan(new NullLogger());
+            Dokan? dokan = DokanHost.TryGet();
+            if (dokan == null)
+            {
+                return new DokanStatus(false, 0, 0, $"Dokan 2 (v{RecommendedVersion}) 未導入");
+            }
+
             int dllVer = dokan.Version;
             int drvVer = dokan.DriverVersion;
 
@@ -117,6 +122,7 @@ public static class DokanRuntimeHelper
             }
 
             await proc.WaitForExitAsync(ct);
+            DokanHost.Reset();
 
             if (proc.ExitCode == 3010)
             {
