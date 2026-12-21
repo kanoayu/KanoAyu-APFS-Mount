@@ -73,3 +73,21 @@ public enum OverlayLookupMode
     IncludeOverlay = 0,
     BaseApfsOnly = 1
 }
+
+/// <summary>
+/// オーバーレイ削除・移動時のベース APFS 側の存在区分
+/// </summary>
+public enum OverlayBasePresence
+{
+    ExistsInBase = 0,
+    OverlayOnly = 1
+}
+
+/// <summary>
+/// Windows スタートアップ自動起動の設定状態
+/// </summary>
+public enum StartupState
+{
+    Disabled = 0,
+    Enabled = 1
+}

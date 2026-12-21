@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using KanoAyuApfsMount.Core.Enums;
 using KanoAyuApfsMount.Core.Parser;
 
 namespace KanoAyuApfsMount.Core.SafeGuard;
@@ -154,7 +155,7 @@ public sealed class WriteOverlayStore
         }
     }
 
-    public void MarkDeleted(string virtualPath)
+    public void MarkDeleted(string virtualPath, OverlayBasePresence presence = OverlayBasePresence.ExistsInBase)
     {
         string norm = NormalizePath(virtualPath);
         string localPath = MapToLocalPath(norm);
@@ -170,8 +171,71 @@ public sealed class WriteOverlayStore
                 Directory.Delete(localPath, true);
             }
 
-            _state.DeletedPaths.Add(norm);
-            SaveState();
+            if (presence == OverlayBasePresence.ExistsInBase)
+            {
+                _state.DeletedPaths.Add(norm);
+                SaveState();
+            }
+        }
+    }
+
+    public void MoveOverlayDirectory(
+        string oldVirtualPath,
+        string newVirtualPath,
+        OverlayBasePresence oldPresence)
+    {
+        string oldNorm = NormalizePath(oldVirtualPath);
+        string newNorm = NormalizePath(newVirtualPath);
+        string oldLocal = MapToLocalPath(oldNorm);
+        string newLocal = MapToLocalPath(newNorm);
+
+        lock (_syncLock)
+        {
+            RemoveDeletedFlag(newNorm);
+
+            string? newParent = Path.GetDirectoryName(newLocal);
+            if (!string.IsNullOrEmpty(newParent))
+            {
+                Directory.CreateDirectory(newParent);
+            }
+
+            if (Directory.Exists(oldLocal))
+            {
+                if (!Directory.Exists(newLocal))
+                {
+                    Directory.Move(oldLocal, newLocal);
+                }
+                else
+                {
+                    MergeDirectoryContents(oldLocal, newLocal);
+                    Directory.Delete(oldLocal, true);
+                }
+            }
+            else
+            {
+                Directory.CreateDirectory(newLocal);
+            }
+
+            if (oldPresence == OverlayBasePresence.ExistsInBase)
+            {
+                _state.DeletedPaths.Add(oldNorm);
+                SaveState();
+            }
+        }
+    }
+
+    private static void MergeDirectoryContents(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+
+        foreach (string file in Directory.GetFiles(srcDir))
+        {
+            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), true);
+        }
+
+        foreach (string sub in Directory.GetDirectories(srcDir))
+        {
+            MergeDirectoryContents(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
         }
     }
 
@@ -236,7 +300,15 @@ public sealed class WriteOverlayStore
 
     private void RemoveDeletedFlag(string normPath)
     {
-        if (_state.DeletedPaths.Remove(normPath))
+        bool changed = _state.DeletedPaths.Remove(normPath);
+        string prefix = normPath + "\\";
+
+        if (_state.DeletedPaths.RemoveWhere(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) > 0)
+        {
+            changed = true;
+        }
+
+        if (changed)
         {
             SaveState();
         }

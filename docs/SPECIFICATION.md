@@ -1,4 +1,4 @@
-# KanoAyu APFS Mount v2.0.0 詳細仕様書
+# KanoAyu APFS Mount v2.0.2 詳細仕様書
 
 ## 1. APFS コアエンジン仕様 (`KanoAyuApfsMount.Core`)
 
@@ -38,14 +38,16 @@
   - 通常ファイルは `inode.PrivateId` の `APFS_TYPE_FILE_EXTENT (0x8)` を二分探索し、スパースホールを `0x00` 埋めしつつ `inode.Size` で厳密にクランプして返却。
 
 ### 1.5 Dokan VFS & 仮想書き込みオーバーレイ (`Vfs`, `WriteOverlayStore`)
-- `GetFileSecurity` および `FindStreams`、`FindFilesWithPattern` は `DokanResult.NotImplemented` を返し、`dokan2.dll` ネイティブのセキュリティ記述子生成および Windows カーネル準拠ワイルドカードエンジン (`DokanIsNameInExpression`) を利用する。
-- `MountMode.ReadWriteOverlay` 時はすべての作成・変更・削除操作を `%LOCALAPPDATA%\KanoAyuApfsMount\Overlays\<VolumeUUID>\` にルーティングし、物理ディスクへの書き込みをゼロに保つ。
+- `GetFileSecurity` では非昇格の Windows エクスプローラーからも書き込み・フォルダ作成ができるよう、`WorldSid (Everyone)` に対して `ReadWriteOverlay` 時は `FullControl`、`ReadOnly` 時は `ReadAndExecute` を許可する正式な `DirectorySecurity` / `FileSecurity` を返却する。
+- `FindStreams` および `FindFilesWithPattern` は `DokanResult.NotImplemented` を返し、`dokan2.dll` ネイティブの Windows カーネル準拠ワイルドカードエンジン (`DokanIsNameInExpression`) を利用する。
+- `MountMode.ReadWriteOverlay` 時はすべての作成・変更・リネーム・削除操作を `%LOCALAPPDATA%\KanoAyuApfsMount\Overlays\<VolumeUUID>\` に遅延 CoW ルーティングし、物理ディスクへの書き込みをゼロに保つ。
 
 ---
 
 ## 2. GUI アプリケーション仕様 (`KanoAyuApfsMount.App`)
-- **ヘッダー**: Dokan 2 (v2.3.1.1000) 稼働ステータス表示、SHA-256 検証付きワンクリック導入ボタン、ドライブ再スキャン、イメージオープン。
-- **マウント制御バー**: 空きドライブレター選択 (`Z:`〜`D:`)、マウント方式選択（読み取り専用 / 仮想書き込みオーバーレイ）、マウント開始、アンマウント、エクスプローラー起動、オーバーレイ差分フォルダ表示・初期化。
-- **内蔵 APFS エクスプローラー**: 戻る / 上へ / ルート移動、隠しファイル表示切替、インクリメンタル検索、ファイル・フォルダ再帰ストリーミング保存（進捗バー・キャンセル対応）。
+- **初期ウィンドウ＆アイコン**: 初期サイズ `960x580`（最小 `780x480`）、起動時に `SystemParameters.WorkArea` の 90%×88% 以内へ自動収まり調整。マルチ解像度 (`256/64/48/32/16`) の特製アイコン (`Assets/app.ico`) を組み込み。
+- **ヘッダー**: Windows 自動起動トグル（タスクスケジューラ `\KanoAyuApfsMount_AutoStart` 登録）、Dokan 2 (v2.3.1.1000) 稼働ステータス表示、ワンクリック導入ボタン、再スキャン、イメージオープン。
+- **マウント制御バー**: 空きドライブレター選択 (`Z:`〜`D:`)、マウント方式選択（読み取り専用 / 仮想書き込みオーバーレイ）、マウント、解除、エクスプローラー起動、差分フォルダ表示・消去。
+- **内蔵エクスプローラー**: 戻る / 上へ / ルート / 更新、隠し項目切替、インクリメンタル検索、**オーバーレイ差分フォルダ／ファイルの統合表示**、ファイル・フォルダ再帰ストリーミング保存（進捗バー・キャンセル対応）。
 - **詳細診断タブ**: NXSB / Checkpoint XID / Spaceman / OMAP / APSB / Fletcher-64 検証結果の一覧表示。
-- **終了時安全処理**: ウィンドウクローズ時に全マウントセッションの自動アンマウントと設定保存を実行。
+- **終了時安全処理**: ウィンドウクローズ時に UI メッセージポンプを生かしたまま非同期で全マウントセッションのアンマウントと設定保存を実行。

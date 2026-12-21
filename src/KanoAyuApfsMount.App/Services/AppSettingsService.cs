@@ -19,6 +19,8 @@ public sealed class AppSettings
     public HiddenItemPolicy HiddenItemPolicy { get; set; } = HiddenItemPolicy.HideHidden;
 
     public string LastImageDirectory { get; set; } = string.Empty;
+
+    public StartupState StartupOption { get; set; } = StartupState.Disabled;
 }
 
 /// <summary>
@@ -27,7 +29,7 @@ public sealed class AppSettings
 [SupportedOSPlatform("windows")]
 public static class AppSettingsService
 {
-    public const string AppVersion = "2.0.1";
+    public const string AppVersion = "2.0.2";
     public const string RegistrySubKey = @"Software\KanoAyuTools\KanoAyuApfsMount";
 
     public static string SettingsDirectory => Path.Combine(
@@ -87,6 +89,7 @@ public static class AppSettingsService
             key.SetValue("PreferredDriveLetter", settings.PreferredDriveLetter, RegistryValueKind.String);
             key.SetValue("DefaultMountMode", settings.DefaultMountMode.ToString(), RegistryValueKind.String);
             key.SetValue("HiddenItemPolicy", settings.HiddenItemPolicy.ToString(), RegistryValueKind.String);
+            key.SetValue("StartupOption", settings.StartupOption.ToString(), RegistryValueKind.String);
             key.SetValue("LastUpdatedUtc", DateTime.UtcNow.ToString("O"), RegistryValueKind.String);
         }
         catch

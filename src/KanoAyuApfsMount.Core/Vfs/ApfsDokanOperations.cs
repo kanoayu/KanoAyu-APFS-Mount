@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using DokanNet;
 using KanoAyuApfsMount.Core.Enums;
 using KanoAyuApfsMount.Core.Parser;
@@ -30,6 +31,8 @@ public sealed class ApfsDokanOperations : IDokanOperations
     private readonly WriteOverlayStore? _overlay;
     private readonly Action<string, string>? _log;
     private readonly Action<string>? _onMounted;
+    private readonly DirectorySecurity _dirSecurity;
+    private readonly FileSecurity _fileSecurity;
 
     public ApfsDokanOperations(
         ApfsVolume volume,
@@ -43,6 +46,8 @@ public sealed class ApfsDokanOperations : IDokanOperations
         _overlay = overlay;
         _log = log;
         _onMounted = onMounted;
+        _dirSecurity = BuildDirectorySecurity(mode);
+        _fileSecurity = BuildFileSecurity(mode);
     }
 
     public NtStatus CreateFile(
@@ -68,7 +73,7 @@ public sealed class ApfsDokanOperations : IDokanOperations
             return OpenReadOnly(normPath, access, mode, info);
         }
 
-        return OpenWithOverlay(normPath, access, mode, info);
+        return OpenWithOverlay(normPath, access, mode, attributes, info);
     }
 
     private NtStatus OpenReadOnly(string normPath, DokanFileAccess access, FileMode mode, IDokanFileInfo info)
@@ -97,7 +102,12 @@ public sealed class ApfsDokanOperations : IDokanOperations
         return DokanResult.Success;
     }
 
-    private NtStatus OpenWithOverlay(string normPath, DokanFileAccess access, FileMode mode, IDokanFileInfo info)
+    private NtStatus OpenWithOverlay(
+        string normPath,
+        DokanFileAccess access,
+        FileMode mode,
+        FileAttributes attributes,
+        IDokanFileInfo info)
     {
         bool isDeleted = _overlay!.IsDeleted(normPath);
         bool hasOvFile = _overlay.HasOverlayFile(normPath, out string localPath);
@@ -106,8 +116,9 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
         bool exists = hasOvFile || hasOvDir || baseInode != null;
         bool isDir = hasOvDir || (!hasOvFile && baseInode?.IsDirectory == true);
+        bool requestsDir = info.IsDirectory || ((attributes & FileAttributes.Directory) != 0 && !exists);
 
-        if (info.IsDirectory)
+        if (requestsDir)
         {
             return OpenOverlayDirectory(normPath, mode, exists, isDir, baseInode, info);
         }
@@ -130,6 +141,11 @@ public sealed class ApfsDokanOperations : IDokanOperations
         ApfsInode? baseInode,
         IDokanFileInfo info)
     {
+        if (!ParentDirectoryExists(normPath))
+        {
+            return DokanResult.PathNotFound;
+        }
+
         if (mode == FileMode.CreateNew)
         {
             if (exists)
@@ -143,9 +159,26 @@ public sealed class ApfsDokanOperations : IDokanOperations
             return DokanResult.Success;
         }
 
+        if (mode == FileMode.OpenOrCreate)
+        {
+            if (exists && !isDir)
+            {
+                return DokanResult.NotADirectory;
+            }
+
+            if (!exists)
+            {
+                _overlay!.CreateOverlayDirectory(normPath);
+            }
+
+            info.IsDirectory = true;
+            info.Context = new HandleContext(normPath, baseInode, null, true);
+            return exists ? DokanResult.AlreadyExists : DokanResult.Success;
+        }
+
         if (!exists)
         {
-            return DokanResult.PathNotFound;
+            return DokanResult.FileNotFound;
         }
 
         if (!isDir)
@@ -168,6 +201,11 @@ public sealed class ApfsDokanOperations : IDokanOperations
         ApfsInode? baseInode,
         IDokanFileInfo info)
     {
+        if (!ParentDirectoryExists(normPath))
+        {
+            return DokanResult.PathNotFound;
+        }
+
         if (mode == FileMode.CreateNew && exists)
         {
             return DokanResult.AlreadyExists;
@@ -203,7 +241,12 @@ public sealed class ApfsDokanOperations : IDokanOperations
             return;
         }
 
-        _overlay.MarkDeleted(fileName);
+        string normPath = WriteOverlayStore.NormalizePath(fileName);
+        OverlayBasePresence presence = _volume.FindInodeByPath(normPath) != null
+            ? OverlayBasePresence.ExistsInBase
+            : OverlayBasePresence.OverlayOnly;
+
+        _overlay.MarkDeleted(normPath, presence);
     }
 
     public void CloseFile(string fileName, IDokanFileInfo info)
@@ -357,8 +400,12 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
     public NtStatus GetFileSecurity(string fileName, out FileSystemSecurity? security, AccessControlSections sections, IDokanFileInfo info)
     {
-        security = null;
-        return DokanResult.NotImplemented;
+        string normPath = WriteOverlayStore.NormalizePath(fileName);
+        var ctx = info.Context as HandleContext;
+        bool isDir = normPath == "\\" || info.IsDirectory || ctx?.IsDirectory == true;
+
+        security = isDir ? _dirSecurity : _fileSecurity;
+        return DokanResult.Success;
     }
 
     public NtStatus SetFileSecurity(string fileName, FileSystemSecurity security, AccessControlSections sections, IDokanFileInfo info)
@@ -427,12 +474,45 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
     public NtStatus SetFileAttributes(string fileName, FileAttributes attributes, IDokanFileInfo info)
     {
-        return _mode == MountMode.ReadOnly ? DokanResult.AccessDenied : DokanResult.Success;
+        if (_mode == MountMode.ReadOnly || _overlay == null)
+        {
+            return DokanResult.AccessDenied;
+        }
+
+        string normPath = WriteOverlayStore.NormalizePath(fileName);
+        if (_overlay.HasOverlayFile(normPath, out string localFile))
+        {
+            try
+            {
+                File.SetAttributes(localFile, attributes);
+            }
+            catch
+            {
+                // 属性反映不可時は無視して継続
+            }
+        }
+
+        return DokanResult.Success;
     }
 
     public NtStatus SetFileTime(string fileName, DateTime? creationTime, DateTime? lastAccessTime, DateTime? lastWriteTime, IDokanFileInfo info)
     {
-        return _mode == MountMode.ReadOnly ? DokanResult.AccessDenied : DokanResult.Success;
+        if (_mode == MountMode.ReadOnly || _overlay == null)
+        {
+            return DokanResult.AccessDenied;
+        }
+
+        string normPath = WriteOverlayStore.NormalizePath(fileName);
+        if (_overlay.HasOverlayFile(normPath, out string localFile))
+        {
+            ApplyFileTimes(localFile, creationTime, lastAccessTime, lastWriteTime);
+        }
+        else if (_overlay.HasOverlayDirectory(normPath, out string localDir))
+        {
+            ApplyDirTimes(localDir, creationTime, lastAccessTime, lastWriteTime);
+        }
+
+        return DokanResult.Success;
     }
 
     public NtStatus DeleteFile(string fileName, IDokanFileInfo info)
@@ -461,19 +541,43 @@ public sealed class ApfsDokanOperations : IDokanOperations
         string oldNorm = WriteOverlayStore.NormalizePath(oldName);
         string newNorm = WriteOverlayStore.NormalizePath(newName);
 
-        if (_overlay.HasOverlayDirectory(oldNorm, out string oldDir) || _volume.FindInodeByPath(oldNorm)?.IsDirectory == true)
+        if (string.Equals(oldNorm, newNorm, StringComparison.OrdinalIgnoreCase))
         {
-            _overlay.CreateOverlayDirectory(newNorm);
-            if (Directory.Exists(oldDir))
-            {
-                CopyDirectoryRecursive(oldDir, _overlay.MapToLocalPath(newNorm));
-            }
-
-            _overlay.MarkDeleted(oldNorm);
             return DokanResult.Success;
         }
 
-        string srcFile = _overlay.EnsureWritableCopy(oldNorm, _volume, _volume.FindInodeByPath(oldNorm));
+        if (!ParentDirectoryExists(newNorm))
+        {
+            return DokanResult.PathNotFound;
+        }
+
+        bool newExists = PathExistsInView(newNorm, out bool newIsDir);
+        if (newExists && (!replace || newIsDir))
+        {
+            return DokanResult.AlreadyExists;
+        }
+
+        ApfsInode? oldBase = _overlay.IsDeleted(oldNorm) ? null : _volume.FindInodeByPath(oldNorm);
+        bool oldIsOvDir = _overlay.HasOverlayDirectory(oldNorm, out _);
+        bool oldIsOvFile = _overlay.HasOverlayFile(oldNorm, out _);
+
+        if (!oldIsOvDir && !oldIsOvFile && oldBase == null)
+        {
+            return DokanResult.FileNotFound;
+        }
+
+        OverlayBasePresence oldPresence = oldBase != null
+            ? OverlayBasePresence.ExistsInBase
+            : OverlayBasePresence.OverlayOnly;
+
+        if (oldIsOvDir || (!oldIsOvFile && oldBase?.IsDirectory == true))
+        {
+            _overlay.MoveOverlayDirectory(oldNorm, newNorm, oldPresence);
+            UpdateHandleContext(info.Context as HandleContext, newNorm, null);
+            return DokanResult.Success;
+        }
+
+        string srcFile = _overlay.EnsureWritableCopy(oldNorm, _volume, oldBase);
         string dstFile = _overlay.MapToLocalPath(newNorm);
         string? parent = Path.GetDirectoryName(dstFile);
 
@@ -483,7 +587,8 @@ public sealed class ApfsDokanOperations : IDokanOperations
         }
 
         File.Copy(srcFile, dstFile, replace);
-        _overlay.MarkDeleted(oldNorm);
+        _overlay.MarkDeleted(oldNorm, oldPresence);
+        UpdateHandleContext(info.Context as HandleContext, newNorm, dstFile);
         return DokanResult.Success;
     }
 
@@ -504,7 +609,7 @@ public sealed class ApfsDokanOperations : IDokanOperations
         return DokanResult.Success;
     }
 
-    private bool CheckParentExists(string normPath)
+    private bool ParentDirectoryExists(string normPath)
     {
         int lastSlash = normPath.LastIndexOf('\\');
         if (lastSlash <= 0)
@@ -513,8 +618,131 @@ public sealed class ApfsDokanOperations : IDokanOperations
         }
 
         string parent = normPath.Substring(0, lastSlash);
-        ApfsInode? parentInode = _volume.FindInodeByPath(parent);
-        return parentInode != null && parentInode.IsDirectory;
+        return PathExistsInView(parent, out bool isDir) && isDir;
+    }
+
+    private bool PathExistsInView(string normPath, out bool isDir)
+    {
+        isDir = false;
+
+        if (normPath == "\\")
+        {
+            isDir = true;
+            return true;
+        }
+
+        if (_overlay != null)
+        {
+            if (_overlay.HasOverlayDirectory(normPath, out _))
+            {
+                isDir = true;
+                return true;
+            }
+
+            if (_overlay.HasOverlayFile(normPath, out _))
+            {
+                return true;
+            }
+
+            if (_overlay.IsDeleted(normPath))
+            {
+                return false;
+            }
+        }
+
+        ApfsInode? inode = _volume.FindInodeByPath(normPath);
+        if (inode == null)
+        {
+            return false;
+        }
+
+        isDir = inode.IsDirectory;
+        return true;
+    }
+
+    private bool CheckParentExists(string normPath) => ParentDirectoryExists(normPath);
+
+    private static void UpdateHandleContext(HandleContext? ctx, string newPath, string? newLocalPath)
+    {
+        if (ctx == null)
+        {
+            return;
+        }
+
+        ctx.VirtualPath = newPath;
+        ctx.LocalOverlayPath = newLocalPath;
+    }
+
+    private static DirectorySecurity BuildDirectorySecurity(MountMode mode)
+    {
+        var sec = new DirectorySecurity();
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+
+        sec.SetOwner(adminSid);
+        sec.SetGroup(worldSid);
+
+        FileSystemRights rights = mode == MountMode.ReadWriteOverlay
+            ? FileSystemRights.FullControl
+            : FileSystemRights.ReadAndExecute;
+
+        sec.AddAccessRule(new FileSystemAccessRule(
+            worldSid,
+            rights,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+
+        return sec;
+    }
+
+    private static FileSecurity BuildFileSecurity(MountMode mode)
+    {
+        var sec = new FileSecurity();
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+
+        sec.SetOwner(adminSid);
+        sec.SetGroup(worldSid);
+
+        FileSystemRights rights = mode == MountMode.ReadWriteOverlay
+            ? FileSystemRights.FullControl
+            : FileSystemRights.ReadAndExecute;
+
+        sec.AddAccessRule(new FileSystemAccessRule(
+            worldSid,
+            rights,
+            AccessControlType.Allow));
+
+        return sec;
+    }
+
+    private static void ApplyFileTimes(string path, DateTime? create, DateTime? access, DateTime? write)
+    {
+        try
+        {
+            if (create.HasValue) File.SetCreationTime(path, create.Value);
+            if (access.HasValue) File.SetLastAccessTime(path, access.Value);
+            if (write.HasValue) File.SetLastWriteTime(path, write.Value);
+        }
+        catch
+        {
+            // 無効時刻は無視
+        }
+    }
+
+    private static void ApplyDirTimes(string path, DateTime? create, DateTime? access, DateTime? write)
+    {
+        try
+        {
+            if (create.HasValue) Directory.SetCreationTime(path, create.Value);
+            if (access.HasValue) Directory.SetLastAccessTime(path, access.Value);
+            if (write.HasValue) Directory.SetLastWriteTime(path, write.Value);
+        }
+        catch
+        {
+            // 無効時刻は無視
+        }
     }
 
     private FileInformation CreateRootFileInfo()
@@ -657,7 +885,7 @@ public sealed class ApfsDokanOperations : IDokanOperations
 
     private sealed class HandleContext(string path, ApfsInode? baseInode, string? localOverlayPath, bool isDir)
     {
-        public string VirtualPath { get; } = path;
+        public string VirtualPath { get; set; } = path;
         public ApfsInode? BaseInode { get; } = baseInode;
         public string? LocalOverlayPath { get; set; } = localOverlayPath;
         public bool IsDirectory { get; } = isDir;

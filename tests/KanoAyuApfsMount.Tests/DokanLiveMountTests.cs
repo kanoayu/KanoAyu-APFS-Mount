@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -175,6 +176,77 @@ public sealed class DokanLiveMountTests
         }
         finally
         {
+            UnmountResult unmountResult = await mountManager.UnmountAsync(mountLetter);
+            Assert.True(unmountResult.Success, unmountResult.Message);
+        }
+    }
+
+    [Fact]
+    public async Task LiveMount_ReadWriteOverlay_ExplorerFolderCreateRenameAndNestedWriteWorks()
+    {
+        if (!CanRunLiveHardwareTest(out ApfsPartitionInfo? apfsPart) || apfsPart == null)
+        {
+            return;
+        }
+
+        var letters = ApfsMountManager.GetAvailableDriveLetters();
+        Assert.NotEmpty(letters);
+        char mountLetter = letters[0];
+
+        using var disk = new PhysicalDiskDevice(TargetDrivePath);
+        using var container = new ApfsContainer(disk, apfsPart.StartOffset);
+        Assert.True(container.Initialize());
+
+        ApfsVolume volume = container.Volumes[0];
+        using var mountManager = new ApfsMountManager();
+
+        MountResult mountResult = await mountManager.MountAsync(volume, mountLetter, MountMode.ReadWriteOverlay);
+        Assert.True(mountResult.Success, mountResult.Message);
+        var overlay = mountResult.Session!.OverlayStore!;
+
+        try
+        {
+            overlay.ResetAll();
+
+            // 1. 非昇格 Explorer でも書き込めるよう Everyone (WorldSid) に FullControl DACL が付いていること
+            var rootSec = new DirectoryInfo($@"{mountLetter}:\").GetAccessControl();
+            var rules = rootSec.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            var worldSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+            bool hasWorldWrite = rules.Cast<FileSystemAccessRule>().Any(r =>
+                r.IdentityReference == worldSid &&
+                r.AccessControlType == AccessControlType.Allow &&
+                (r.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl);
+            Assert.True(hasWorldWrite, "Everyone (WorldSid) への FullControl DACL が付与されていません。");
+
+            // 2. エクスプローラーと同じ順序: 存在確認(false) -> 新規フォルダ作成 -> リネーム -> ネスト作成＆ファイル書込
+            string createdDir = $@"{mountLetter}:\__OverlayTest_New";
+            string renamedDir = $@"{mountLetter}:\__OverlayTest_Renamed";
+            Assert.False(Directory.Exists(createdDir));
+
+            Directory.CreateDirectory(createdDir);
+            Assert.True(Directory.Exists(createdDir));
+            Assert.Contains(Directory.GetDirectories($@"{mountLetter}:\"), d => Path.GetFileName(d) == "__OverlayTest_New");
+            Assert.True(overlay.HasOverlayDirectory(@"\__OverlayTest_New", out _));
+
+            Directory.Move(createdDir, renamedDir);
+            Assert.False(Directory.Exists(createdDir));
+            Assert.True(Directory.Exists(renamedDir));
+
+            string nestedDir = Path.Combine(renamedDir, "SubFolder");
+            Directory.CreateDirectory(nestedDir);
+            string nestedFile = Path.Combine(nestedDir, "memo.txt");
+            File.WriteAllText(nestedFile, "Hiyorin Overlay Write OK!", Encoding.UTF8);
+
+            Assert.True(File.Exists(nestedFile));
+            Assert.Equal("Hiyorin Overlay Write OK!", File.ReadAllText(nestedFile, Encoding.UTF8));
+
+            // 3. 削除後に不要なトームストーンが残らずクリーンに消えること
+            Directory.Delete(renamedDir, true);
+            Assert.False(Directory.Exists(renamedDir));
+        }
+        finally
+        {
+            overlay.ResetAll();
             UnmountResult unmountResult = await mountManager.UnmountAsync(mountLetter);
             Assert.True(unmountResult.Success, unmountResult.Message);
         }

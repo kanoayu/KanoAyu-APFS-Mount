@@ -34,6 +34,7 @@ public partial class MainViewModel : ObservableObject
     private AppSettings _settings;
     private CancellationTokenSource? _exportCts;
     private int _dirLoadVersion;
+    private bool _suppressStartupSync;
 
     [ObservableProperty]
     private ObservableCollection<VolumeCardItem> _volumes = [];
@@ -88,6 +89,9 @@ public partial class MainViewModel : ObservableObject
     private bool _showHiddenFiles;
 
     [ObservableProperty]
+    private bool _isRunAtStartup;
+
+    [ObservableProperty]
     private ObservableCollection<BrowserEntryItem> _browserItems = [];
 
     [ObservableProperty]
@@ -101,6 +105,8 @@ public partial class MainViewModel : ObservableObject
         _settings = AppSettingsService.Load();
         _selectedMountMode = _settings.DefaultMountMode;
         _showHiddenFiles = _settings.HiddenItemPolicy == HiddenItemPolicy.ShowAll;
+        _isRunAtStartup = StartupService.QueryState() == StartupState.Enabled;
+        _settings.StartupOption = _isRunAtStartup ? StartupState.Enabled : StartupState.Disabled;
 
         if (!string.IsNullOrEmpty(_settings.PreferredDriveLetter))
         {
@@ -132,6 +138,46 @@ public partial class MainViewModel : ObservableObject
     {
         _settings.HiddenItemPolicy = value ? HiddenItemPolicy.ShowAll : HiddenItemPolicy.HideHidden;
         ApplyBrowserFilter();
+    }
+
+    partial void OnIsRunAtStartupChanged(bool value)
+    {
+        if (_suppressStartupSync)
+        {
+            return;
+        }
+
+        StartupState desired = value ? StartupState.Enabled : StartupState.Disabled;
+        string exePath = ResolveCurrentExecutablePath();
+
+        if (StartupService.ApplyState(desired, exePath, out string message))
+        {
+            _settings.StartupOption = desired;
+            AppSettingsService.Save(_settings);
+            AddLog("INFO", message);
+            StatusBarText = message;
+            return;
+        }
+
+        _suppressStartupSync = true;
+        IsRunAtStartup = !value;
+        _suppressStartupSync = false;
+
+        AddLog("ERROR", message);
+        MessageBox.Show(message, "自動起動設定エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private static string ResolveCurrentExecutablePath()
+    {
+        string? current = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(current) &&
+            current.EndsWith("KanoAyuApfsMount.App.exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(current))
+        {
+            return current;
+        }
+
+        return @"C:\Program Files\KanoAyu APFS Mount\KanoAyuApfsMount.App.exe";
     }
 
     private async Task InitializeOnStartAsync()
@@ -509,7 +555,11 @@ public partial class MainViewModel : ObservableObject
         store.ResetAll();
         AddLog("INFO", $"ボリューム '{SelectedVolume.VolumeName}' のオーバーレイ差分を初期化しました。");
         StatusBarText = "オーバーレイ差分を初期化しました";
+        _ = LoadCurrentDirectoryAsync();
     }
+
+    [RelayCommand]
+    private Task RefreshBrowserAsync() => LoadCurrentDirectoryAsync();
 
     [RelayCommand]
     private void NavigateRoot()
@@ -606,6 +656,15 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (!string.IsNullOrEmpty(item.LocalOverlayPath) && File.Exists(item.LocalOverlayPath))
+        {
+            File.Copy(item.LocalOverlayPath, saveDlg.FileName, true);
+            AddLog("INFO", $"差分ファイルを抽出しました: {saveDlg.FileName}");
+            StatusBarText = "ファイル抽出完了";
+            MessageBox.Show("ファイルの抽出が完了しました！", "完了", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         ApfsInode? inode = SelectedVolume!.Volume.GetInode(item.InodeId);
         if (inode == null)
         {
@@ -633,6 +692,15 @@ public partial class MainViewModel : ObservableObject
         }
 
         string destDir = Path.Combine(folderDlg.FolderName, item.Name);
+
+        if (item.InodeId == 0 && !string.IsNullOrEmpty(item.LocalOverlayPath) && Directory.Exists(item.LocalOverlayPath))
+        {
+            CopyLocalFolderRecursive(item.LocalOverlayPath, destDir);
+            AddLog("INFO", $"差分フォルダを抽出しました: {destDir}");
+            StatusBarText = "フォルダ抽出完了";
+            MessageBox.Show("フォルダの抽出が完了しました！", "完了", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
 
         await RunExportTaskAsync(async (progress, ct) =>
         {
@@ -699,34 +767,76 @@ public partial class MainViewModel : ObservableObject
         List<BrowserEntryItem> loaded = await Task.Run(() =>
         {
             var items = new List<BrowserEntryItem>();
-            ApfsInode? dirInode = volume.FindInodeByPath(targetPath);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var overlay = new WriteOverlayStore(volume.VolumeUuid);
+            string winDir = WriteOverlayStore.NormalizePath(targetPath);
 
-            if (dirInode == null || !dirInode.IsDirectory)
-            {
-                return items;
-            }
-
-            var entries = volume.ListDirectory(dirInode.InodeId);
-
-            foreach (var entry in entries)
+            // 1. オーバーレイ上で作成・更新されたフォルダ／ファイルを先に追加
+            foreach (var ovEntry in overlay.GetOverlayChildren(winDir))
             {
                 if (Volatile.Read(ref _dirLoadVersion) != myVersion)
                 {
                     return items;
                 }
 
-                ApfsInode? childInode = volume.GetInode(entry.InodeId);
+                if (!seen.Add(ovEntry.Name))
+                {
+                    continue;
+                }
+
+                bool isDir = ovEntry is DirectoryInfo;
                 items.Add(new BrowserEntryItem
                 {
-                    InodeId = entry.InodeId,
-                    Name = entry.Name,
-                    ItemType = entry.ItemType,
-                    SizeBytes = childInode?.Size ?? 0,
-                    ModifiedTime = childInode?.ModifiedTime ?? entry.ModifiedTime,
-                    IsHidden = entry.IsHidden || childInode?.IsHidden == true,
-                    IsCompressed = childInode?.IsCompressed == true
+                    InodeId = 0,
+                    Name = ovEntry.Name,
+                    ItemType = isDir ? ApfsItemType.Directory : ApfsItemType.File,
+                    SizeBytes = ovEntry is FileInfo fi ? (ulong)fi.Length : 0,
+                    ModifiedTime = ovEntry.LastWriteTime,
+                    IsHidden = ovEntry.Name.StartsWith('.') || (ovEntry.Attributes & FileAttributes.Hidden) != 0,
+                    IsOverlayItem = true,
+                    LocalOverlayPath = ovEntry.FullName
                 });
             }
+
+            // 2. ベース APFS ボリュームのエントリをマージ（削除済みパスは除外）
+            ApfsInode? dirInode = volume.FindInodeByPath(targetPath);
+            if (dirInode != null && dirInode.IsDirectory)
+            {
+                var entries = volume.ListDirectory(dirInode.InodeId);
+
+                foreach (var entry in entries)
+                {
+                    if (Volatile.Read(ref _dirLoadVersion) != myVersion)
+                    {
+                        return items;
+                    }
+
+                    string childWinPath = winDir == "\\" ? "\\" + entry.Name : winDir + "\\" + entry.Name;
+                    if (overlay.IsDeleted(childWinPath) || !seen.Add(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    ApfsInode? childInode = volume.GetInode(entry.InodeId);
+                    items.Add(new BrowserEntryItem
+                    {
+                        InodeId = entry.InodeId,
+                        Name = entry.Name,
+                        ItemType = entry.ItemType,
+                        SizeBytes = childInode?.Size ?? 0,
+                        ModifiedTime = childInode?.ModifiedTime ?? entry.ModifiedTime,
+                        IsHidden = entry.IsHidden || childInode?.IsHidden == true,
+                        IsCompressed = childInode?.IsCompressed == true
+                    });
+                }
+            }
+
+            items.Sort((a, b) =>
+            {
+                bool aDir = a.ItemType == ApfsItemType.Directory;
+                bool bDir = b.ItemType == ApfsItemType.Directory;
+                return aDir != bDir ? (aDir ? -1 : 1) : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+            });
 
             return items;
         });
@@ -850,6 +960,21 @@ public partial class MainViewModel : ObservableObject
                 Logs.RemoveAt(Logs.Count - 1);
             }
         });
+    }
+
+    private static void CopyLocalFolderRecursive(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+
+        foreach (string file in Directory.GetFiles(srcDir))
+        {
+            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), true);
+        }
+
+        foreach (string sub in Directory.GetDirectories(srcDir))
+        {
+            CopyLocalFolderRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+        }
     }
 
     public async Task ShutdownAsync()

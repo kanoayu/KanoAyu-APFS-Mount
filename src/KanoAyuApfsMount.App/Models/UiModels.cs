@@ -104,11 +104,15 @@ public sealed class BrowserEntryItem
 
     public bool IsCompressed { get; init; }
 
+    public bool IsOverlayItem { get; init; }
+
+    public string? LocalOverlayPath { get; init; }
+
     public string TypeLabel => ItemType switch
     {
-        ApfsItemType.Directory => "フォルダ",
+        ApfsItemType.Directory => IsOverlayItem ? "フォルダ (差分)" : "フォルダ",
         ApfsItemType.SymbolicLink => "リンク",
-        ApfsItemType.File => IsCompressed ? "ファイル (圧縮)" : "ファイル",
+        ApfsItemType.File => IsOverlayItem ? "ファイル (差分)" : (IsCompressed ? "ファイル (圧縮)" : "ファイル"),
         _ => "特殊"
     };
 }

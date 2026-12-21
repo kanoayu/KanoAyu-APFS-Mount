@@ -4,9 +4,10 @@
         xmlns:viewModels="clr-namespace:KanoAyuApfsMount.App.ViewModels"
         xmlns:converters="clr-namespace:KanoAyuApfsMount.App.Converters"
         xmlns:enums="clr-namespace:KanoAyuApfsMount.Core.Enums;assembly=KanoAyuApfsMount.Core"
-        Title="KanoAyu APFS Mount v2.0.1 - Apple File System Mounter for Windows"
-        Height="760" Width="1180"
-        MinHeight="620" MinWidth="960"
+        Title="KanoAyu APFS Mount v2.0.2 - Apple File System Mounter for Windows"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Height="580" Width="960"
+        MinHeight="480" MinWidth="780"
         Background="#13161F"
         Foreground="#E2E8F0"
         FontFamily="Segoe UI, Yu Gothic UI"
@@ -36,9 +37,9 @@
         <Style x:Key="DarkButton" TargetType="Button">
             <Setter Property="Background" Value="#2A3244" />
             <Setter Property="Foreground" Value="#F8FAFC" />
-            <Setter Property="Padding" Value="12,7" />
+            <Setter Property="Padding" Value="10,6" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -94,14 +95,15 @@
             <Setter Property="Foreground" Value="#94A3B8" />
             <Setter Property="BorderBrush" Value="#2D3748" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
-            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Padding" Value="6,5" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="11.5" />
         </Style>
 
         <Style TargetType="ListViewItem">
             <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="Padding" Value="4,5" />
+            <Setter Property="Padding" Value="4,4" />
             <Setter Property="Background" Value="Transparent" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
@@ -114,7 +116,7 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="18">
+    <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -123,87 +125,95 @@
         </Grid.RowDefinitions>
 
         <!-- 1. ヘッダーバー -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,14">
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="42" Height="42" Background="#0284C7" CornerRadius="10" Margin="0,0,12,0">
-                    <TextBlock Text="🍎" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+                <Image Source="pack://application:,,,/Assets/app_icon.png"
+                       Width="38" Height="38"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       Margin="0,0,10,0" />
                 <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="KanoAyu APFS Mount" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
-                        <Border Background="#1E3A5F" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v2.0.1" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" />
+                        <TextBlock Text="KanoAyu APFS Mount" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                        <Border Background="#1E3A5F" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="v2.0.2" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="Apple APFS 仕様完全準拠・ハードウェア保護型 Windows マウンター＆エクスプローラー" FontSize="12" Foreground="{StaticResource TextSecondary}" />
+                    <TextBlock Text="Apple APFS 仕様完全準拠・ハードウェア保護型マウンター" FontSize="11" Foreground="{StaticResource TextSecondary}" />
                 </StackPanel>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Border Background="#1B202C" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,8,0">
+                <CheckBox Content="🚀 自動起動"
+                          IsChecked="{Binding IsRunAtStartup}"
+                          Foreground="{StaticResource TextPrimary}"
+                          FontSize="11.5"
+                          VerticalAlignment="Center"
+                          Margin="0,0,10,0"
+                          ToolTip="Windows ログオン時に管理者権限で自動起動します（タスクスケジューラ登録）" />
+                <Border Background="#1B202C" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="● " Foreground="{StaticResource AccentGreen}" Visibility="{Binding IsDokanReady, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" />
                         <TextBlock Text="● " Foreground="{StaticResource AccentAmber}" Visibility="{Binding IsDokanReady, Converter={StaticResource InvBoolToVis}}" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding DokanStatusText}" FontSize="12" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding DokanStatusText}" FontSize="11" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <Button Content="🔧 Dokan導入" Command="{Binding InstallDokanDriverCommand}" Style="{StaticResource SuccessButton}"
-                        Visibility="{Binding IsDokanReady, Converter={StaticResource InvBoolToVis}}" Margin="0,0,8,0" />
-                <Button Content="🔄 ドライブ再スキャン" Command="{Binding ScanDrivesCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" Margin="0,0,8,0" />
-                <Button Content="📁 イメージを開く" Command="{Binding OpenDiskImageCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" />
+                        Visibility="{Binding IsDokanReady, Converter={StaticResource InvBoolToVis}}" Margin="0,0,6,0" />
+                <Button Content="🔄 再スキャン" Command="{Binding ScanDrivesCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" Margin="0,0,6,0" />
+                <Button Content="📁 イメージ" Command="{Binding OpenDiskImageCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DarkButton}" />
             </StackPanel>
         </DockPanel>
 
         <!-- 2. マウント制御パネル -->
-        <Border Grid.Row="1" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,14">
+        <Border Grid.Row="1" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
             <DockPanel LastChildFill="False">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="ドライブ文字:" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="SemiBold" />
+                    <TextBlock Text="ドライブ:" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12" FontWeight="SemiBold" />
                     <ComboBox ItemsSource="{Binding AvailableDriveLetters}" SelectedItem="{Binding SelectedDriveLetter}"
-                              Width="62" Height="32" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="0,0,16,0" />
+                              Width="54" Height="28" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Margin="0,0,12,0" />
 
-                    <TextBlock Text="マウント方式:" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="SemiBold" />
+                    <TextBlock Text="方式:" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12" FontWeight="SemiBold" />
                     <ComboBox SelectedValue="{Binding SelectedMountMode}" SelectedValuePath="Tag"
-                              Width="270" Height="32" VerticalContentAlignment="Center" Margin="0,0,12,0">
-                        <ComboBoxItem Content="🛡️ 読み取り専用 (物理ドライブ完全保護・推奨)" Tag="{x:Static enums:MountMode.ReadOnly}" />
+                              Width="225" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0">
+                        <ComboBoxItem Content="🛡️ 読み取り専用 (物理保護・推奨)" Tag="{x:Static enums:MountMode.ReadOnly}" />
                         <ComboBoxItem Content="✨ 仮想書き込みオーバーレイ (非破壊R/W)" Tag="{x:Static enums:MountMode.ReadWriteOverlay}" />
                     </ComboBox>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <Button Content="🚀 マウント開始" Command="{Binding MountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" />
-                    <Button Content="⏹️ アンマウント" Command="{Binding UnmountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DangerButton}" Margin="0,0,8,0" />
-                    <Button Content="📂 エクスプローラー" Command="{Binding OpenInExplorerCommand}" Style="{StaticResource DarkButton}" Margin="0,0,8,0" />
-                    <Button Content="🗂️ 差分フォルダ" Command="{Binding OpenOverlayFolderCommand}" Style="{StaticResource DarkButton}" ToolTip="仮想書き込みオーバーレイの保存先を開きます" Margin="0,0,6,0" />
+                    <Button Content="🚀 マウント" Command="{Binding MountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" />
+                    <Button Content="⏹️ 解除" Command="{Binding UnmountSelectedCommand}" IsEnabled="{Binding IsNotBusy}" Style="{StaticResource DangerButton}" Margin="0,0,6,0" />
+                    <Button Content="📂 開く" Command="{Binding OpenInExplorerCommand}" Style="{StaticResource DarkButton}" Margin="0,0,6,0" ToolTip="マウント中のドライブをエクスプローラーで開きます" />
+                    <Button Content="🗂️ 差分" Command="{Binding OpenOverlayFolderCommand}" Style="{StaticResource DarkButton}" ToolTip="仮想書き込みオーバーレイの保存先フォルダを開きます" Margin="0,0,6,0" />
                     <Button Content="🧹 差分消去" Command="{Binding ResetOverlayChangesCommand}" Style="{StaticResource DarkButton}" ToolTip="仮想書き込みオーバーレイの変更を初期化します" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- 3. メイン2ペイン -->
-        <Grid Grid.Row="2" Margin="0,0,0,12">
+        <!-- 3. メイン2ペイン（リサイズ可能） -->
+        <Grid Grid.Row="2" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="360" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="265" MinWidth="200" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" MinWidth="420" />
             </Grid.ColumnDefinitions>
 
             <!-- 左ペイン: APFS ボリュームカード一覧 -->
-            <Border Grid.Column="0" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="10" Padding="14">
+            <Border Grid.Column="0" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="8" Padding="10">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="検出された APFS ボリューム" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
+                    <TextBlock DockPanel.Dock="Top" Text="検出された APFS ボリューム" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,8" />
 
                     <ListBox ItemsSource="{Binding Volumes}" SelectedItem="{Binding SelectedVolume}"
                              Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Margin" Value="0,0,0,10" />
+                                <Setter Property="Margin" Value="0,0,0,8" />
                                 <Setter Property="Padding" Value="0" />
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="Card" Background="{StaticResource BgDark}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                            <Border x:Name="Card" Background="{StaticResource BgDark}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="8" Padding="10">
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
@@ -224,25 +234,25 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="{Binding VolumeName}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <TextBlock Text="{Binding VolumeName}" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <Border Background="#78350F" CornerRadius="4" Padding="6,2" Margin="4,0,0,0"
+                                            <Border Background="#78350F" CornerRadius="4" Padding="5,1" Margin="4,0,0,0"
                                                     Visibility="{Binding IsEncrypted, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="🔒 暗号化" FontSize="11" FontWeight="Bold" Foreground="#FDE68A" />
+                                                <TextBlock Text="🔒 暗号化" FontSize="10" FontWeight="Bold" Foreground="#FDE68A" />
                                             </Border>
-                                            <Border Background="#065F46" CornerRadius="4" Padding="6,2" Margin="4,0,0,0"
+                                            <Border Background="#065F46" CornerRadius="4" Padding="5,1" Margin="4,0,0,0"
                                                     Visibility="{Binding IsMounted, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="{Binding MountedDriveText, StringFormat='マウント中 {0}'}" FontSize="11" FontWeight="Bold" Foreground="#6EE7B7" />
+                                                <TextBlock Text="{Binding MountedDriveText}" FontSize="10.5" FontWeight="Bold" Foreground="#6EE7B7" />
                                             </Border>
                                         </StackPanel>
                                     </DockPanel>
 
-                                    <TextBlock Text="{Binding CapacitySummary}" FontSize="12" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
-                                    <ProgressBar Value="{Binding UsedPercent}" Maximum="100" Height="6" Background="#2D3748" Foreground="#0EA5E9" BorderThickness="0" Margin="0,0,0,6" />
-                                    <TextBlock Text="{Binding StatsSummary}" FontSize="11.5" Foreground="{StaticResource TextSecondary}" />
-                                    <TextBlock Text="{Binding RoleSummary}" FontSize="11" Foreground="#64748B" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding DeviceLabel}" FontSize="10.5" Foreground="#64748B" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding CapacitySummary}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                                    <ProgressBar Value="{Binding UsedPercent}" Maximum="100" Height="5" Background="#2D3748" Foreground="#0EA5E9" BorderThickness="0" Margin="0,0,0,5" />
+                                    <TextBlock Text="{Binding StatsSummary}" FontSize="11" Foreground="{StaticResource TextSecondary}" />
+                                    <TextBlock Text="{Binding RoleSummary}" FontSize="10.5" Foreground="#64748B" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding DeviceLabel}" FontSize="10" Foreground="#64748B" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -250,16 +260,21 @@
                 </DockPanel>
             </Border>
 
+            <!-- ドラッグで左右幅を調整できるスプリッター -->
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="Transparent" Cursor="SizeWE" />
+
             <!-- 右ペイン: タブ -->
             <TabControl Grid.Column="2" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1">
                 <TabControl.Resources>
                     <Style TargetType="TabItem">
                         <Setter Property="Foreground" Value="#CBD5E1" />
                         <Setter Property="Background" Value="#161B26" />
+                        <Setter Property="FontSize" Value="12" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="TabItem">
-                                    <Border x:Name="TabBd" Background="{TemplateBinding Background}" Padding="14,8" Margin="0,0,2,0" CornerRadius="6,6,0,0">
+                                    <Border x:Name="TabBd" Background="{TemplateBinding Background}" Padding="11,6" Margin="0,0,2,0" CornerRadius="6,6,0,0">
                                         <ContentPresenter ContentSource="Header" />
                                     </Border>
                                     <ControlTemplate.Triggers>
@@ -276,69 +291,67 @@
                 </TabControl.Resources>
 
                 <!-- タブ1: 内蔵 APFS エクスプローラー -->
-                <TabItem Header="📂 内蔵 APFS エクスプローラー">
-                    <DockPanel Margin="12">
-                        <!-- ナビゲーション＆検索バー -->
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <TabItem Header="📂 内蔵エクスプローラー">
+                    <DockPanel Margin="10">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                <Button Content="⬅️ 戻る" Command="{Binding NavigateBackCommand}" Style="{StaticResource DarkButton}" Padding="10,5" Margin="0,0,6,0" />
-                                <Button Content="⬆️ 上へ" Command="{Binding NavigateUpCommand}" Style="{StaticResource DarkButton}" Padding="10,5" Margin="0,0,6,0" />
-                                <Button Content="🏠 /" Command="{Binding NavigateRootCommand}" Style="{StaticResource DarkButton}" Padding="10,5" Margin="0,0,8,0" />
+                                <Button Content="⬅️" Command="{Binding NavigateBackCommand}" Style="{StaticResource DarkButton}" Padding="8,4" Margin="0,0,4,0" ToolTip="戻る" />
+                                <Button Content="⬆️" Command="{Binding NavigateUpCommand}" Style="{StaticResource DarkButton}" Padding="8,4" Margin="0,0,4,0" ToolTip="上の階層へ" />
+                                <Button Content="🏠" Command="{Binding NavigateRootCommand}" Style="{StaticResource DarkButton}" Padding="8,4" Margin="0,0,4,0" ToolTip="ルートへ" />
+                                <Button Content="🔄" Command="{Binding RefreshBrowserCommand}" Style="{StaticResource DarkButton}" Padding="8,4" Margin="0,0,6,0" ToolTip="現在フォルダを再読み込み（オーバーレイ差分も反映）" />
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                <CheckBox Content="隠し項目" IsChecked="{Binding ShowHiddenFiles}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,10,0" />
+                                <CheckBox Content="隠し" IsChecked="{Binding ShowHiddenFiles}" Foreground="{StaticResource TextSecondary}" FontSize="11.5" VerticalAlignment="Center" Margin="6,0,6,0" ToolTip="ドット始まり・隠し項目を表示" />
                                 <TextBox Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
-                                         Width="170" Height="28" VerticalContentAlignment="Center"
+                                         Width="125" Height="26" VerticalContentAlignment="Center"
                                          Background="{StaticResource BgDark}" Foreground="{StaticResource TextPrimary}"
-                                         BorderBrush="{StaticResource BorderBrushDark}" Padding="8,2"
+                                         BorderBrush="{StaticResource BorderBrushDark}" Padding="6,2"
                                          ToolTip="現在のフォルダ内をキーワード絞り込み" />
                             </StackPanel>
 
                             <TextBox Text="{Binding CurrentBrowserPath, Mode=OneWay}" IsReadOnly="True"
-                                     Height="28" VerticalContentAlignment="Center"
+                                     Height="26" VerticalContentAlignment="Center"
                                      Background="{StaticResource BgDark}" Foreground="#38BDF8"
-                                     BorderBrush="{StaticResource BorderBrushDark}" Padding="8,2" />
+                                     BorderBrush="{StaticResource BorderBrushDark}" Padding="6,2" />
                         </DockPanel>
 
-                        <!-- エクスポート進捗バー -->
-                        <Border DockPanel.Dock="Bottom" Background="#172438" CornerRadius="6" Padding="10,8" Margin="0,8,0,0"
+                        <Border DockPanel.Dock="Bottom" Background="#172438" CornerRadius="6" Padding="8,6" Margin="0,6,0,0"
                                 Visibility="{Binding IsBusyExporting, Converter={StaticResource BoolToVis}}">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="中止" Command="{Binding CancelExportCommand}" Style="{StaticResource DangerButton}" Padding="10,4" Margin="10,0,0,0" />
+                                <Button DockPanel.Dock="Right" Content="中止" Command="{Binding CancelExportCommand}" Style="{StaticResource DangerButton}" Padding="8,3" Margin="8,0,0,0" />
                                 <StackPanel>
-                                    <TextBlock Text="{Binding ExportStatusText}" FontSize="12" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
-                                    <ProgressBar Value="{Binding ExportProgressPercent}" Maximum="100" Height="6" Background="#2D3748" Foreground="#10B981" BorderThickness="0" />
+                                    <TextBlock Text="{Binding ExportStatusText}" FontSize="11.5" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,3" />
+                                    <ProgressBar Value="{Binding ExportProgressPercent}" Maximum="100" Height="5" Background="#2D3748" Foreground="#10B981" BorderThickness="0" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>
 
-                        <!-- ファイル一覧リスト -->
                         <ListView x:Name="BrowserListView" ItemsSource="{Binding BrowserItems}"
                                   Background="{StaticResource BgDark}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1"
                                   MouseDoubleClick="BrowserListView_MouseDoubleClick">
                             <ListView.View>
                                 <GridView>
-                                    <GridViewColumn Header="名前" Width="300">
+                                    <GridViewColumn Header="名前" Width="230">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding ItemType, Converter={StaticResource TypeToIcon}}" Margin="0,0,8,0" />
+                                                    <TextBlock Text="{Binding ItemType, Converter={StaticResource TypeToIcon}}" Margin="0,0,6,0" />
                                                     <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}" />
                                                 </StackPanel>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <GridViewColumn Header="サイズ" Width="95" DisplayMemberBinding="{Binding SizeText}" />
-                                    <GridViewColumn Header="種別" Width="105" DisplayMemberBinding="{Binding TypeLabel}" />
-                                    <GridViewColumn Header="更新日時" Width="140" DisplayMemberBinding="{Binding ModifiedTime, StringFormat='yyyy/MM/dd HH:mm'}" />
-                                    <GridViewColumn Header="抽出" Width="90">
+                                    <GridViewColumn Header="サイズ" Width="80" DisplayMemberBinding="{Binding SizeText}" />
+                                    <GridViewColumn Header="種別" Width="95" DisplayMemberBinding="{Binding TypeLabel}" />
+                                    <GridViewColumn Header="更新日時" Width="120" DisplayMemberBinding="{Binding ModifiedTime, StringFormat='yyyy/MM/dd HH:mm'}" />
+                                    <GridViewColumn Header="抽出" Width="68">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
                                                 <Button Content="📥 保存"
                                                         Command="{Binding DataContext.ExportEntryCommand, RelativeSource={RelativeSource AncestorType=ListView}}"
                                                         CommandParameter="{Binding}"
-                                                        Style="{StaticResource DarkButton}" Padding="8,3" FontSize="11" />
+                                                        Style="{StaticResource DarkButton}" Padding="6,2" FontSize="10.5" />
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
@@ -349,14 +362,14 @@
                 </TabItem>
 
                 <!-- タブ2: コンテナ & ボリューム詳細診断 -->
-                <TabItem Header="📊 コンテナ &amp; ボリューム詳細">
-                    <DockPanel Margin="12">
+                <TabItem Header="📊 詳細診断">
+                    <DockPanel Margin="10">
                         <ListView ItemsSource="{Binding DiagnosticItems}" Background="{StaticResource BgDark}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1">
                             <ListView.View>
                                 <GridView>
-                                    <GridViewColumn Header="カテゴリ" Width="140" DisplayMemberBinding="{Binding Category}" />
-                                    <GridViewColumn Header="項目" Width="200" DisplayMemberBinding="{Binding Name}" />
-                                    <GridViewColumn Header="値" Width="390" DisplayMemberBinding="{Binding Value}" />
+                                    <GridViewColumn Header="カテゴリ" Width="125" DisplayMemberBinding="{Binding Category}" />
+                                    <GridViewColumn Header="項目" Width="165" DisplayMemberBinding="{Binding Name}" />
+                                    <GridViewColumn Header="値" Width="320" DisplayMemberBinding="{Binding Value}" />
                                 </GridView>
                             </ListView.View>
                         </ListView>
@@ -364,17 +377,17 @@
                 </TabItem>
 
                 <!-- タブ3: 動作・整合性ログ -->
-                <TabItem Header="📜 動作 &amp; 整合性ログ">
-                    <DockPanel Margin="12">
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,8">
-                            <Button Content="🧹 ログをクリア" Command="{Binding ClearLogsCommand}" Style="{StaticResource DarkButton}" Padding="10,4" FontSize="11.5" />
+                <TabItem Header="📜 動作ログ">
+                    <DockPanel Margin="10">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                            <Button Content="🧹 クリア" Command="{Binding ClearLogsCommand}" Style="{StaticResource DarkButton}" Padding="8,3" FontSize="11" />
                         </StackPanel>
                         <ListView ItemsSource="{Binding Logs}" Background="{StaticResource BgDark}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1">
                             <ListView.View>
                                 <GridView>
-                                    <GridViewColumn Header="時刻" Width="80" DisplayMemberBinding="{Binding Timestamp}" />
-                                    <GridViewColumn Header="レベル" Width="65" DisplayMemberBinding="{Binding Level}" />
-                                    <GridViewColumn Header="メッセージ" Width="580" DisplayMemberBinding="{Binding Message}" />
+                                    <GridViewColumn Header="時刻" Width="72" DisplayMemberBinding="{Binding Timestamp}" />
+                                    <GridViewColumn Header="種別" Width="55" DisplayMemberBinding="{Binding Level}" />
+                                    <GridViewColumn Header="メッセージ" Width="480" DisplayMemberBinding="{Binding Message}" />
                                 </GridView>
                             </ListView.View>
                         </ListView>
@@ -384,16 +397,16 @@
         </Grid>
 
         <!-- 4. ステータスバー -->
-        <Border Grid.Row="3" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="6" Padding="12,6">
+        <Border Grid.Row="3" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="6" Padding="10,5">
             <DockPanel>
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="🛡️ 物理ディスク保護: " Foreground="{StaticResource TextSecondary}" FontSize="12" />
-                    <TextBlock Text="有効 (完全読み取り専用オープン)" Foreground="{StaticResource AccentGreen}" FontWeight="Bold" FontSize="12" Margin="0,0,18,0" />
-                    <TextBlock Text="状態: " Foreground="{StaticResource TextSecondary}" FontSize="12" />
-                    <TextBlock Text="{Binding StatusBarText}" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="12" />
+                    <TextBlock Text="🛡️ 物理保護: " Foreground="{StaticResource TextSecondary}" FontSize="11.5" />
+                    <TextBlock Text="完全読取専用" Foreground="{StaticResource AccentGreen}" FontWeight="Bold" FontSize="11.5" Margin="0,0,14,0" />
+                    <TextBlock Text="状態: " Foreground="{StaticResource TextSecondary}" FontSize="11.5" />
+                    <TextBlock Text="{Binding StatusBarText}" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="11.5" />
                 </StackPanel>
 
-                <TextBlock Text="KanoAyu APFS Mount v2.0.1" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11.5" />
+                <TextBlock Text="KanoAyu APFS Mount v2.0.2" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11" />
             </DockPanel>
         </Border>
     </Grid>

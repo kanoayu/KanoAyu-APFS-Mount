@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Runtime.Versioning;
 using System.Windows;
@@ -16,6 +17,32 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ClampToWorkArea();
+    }
+
+    private void ClampToWorkArea()
+    {
+        Rect work = SystemParameters.WorkArea;
+        double maxW = Math.Floor(work.Width * 0.90);
+        double maxH = Math.Floor(work.Height * 0.88);
+
+        if (Width > maxW && maxW >= MinWidth)
+        {
+            Width = maxW;
+        }
+
+        if (Height > maxH && maxH >= MinHeight)
+        {
+            Height = maxH;
+        }
+
+        Left = work.Left + ((work.Width - Width) / 2.0);
+        Top = work.Top + ((work.Height - Height) / 2.0);
     }
 
     private void BrowserListView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
