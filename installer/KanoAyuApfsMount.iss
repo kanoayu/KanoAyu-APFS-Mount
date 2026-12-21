@@ -1,6 +1,6 @@
 ﻿; Inno Setup 6 Script for KanoAyu APFS Mount v2.0.2
 #define MyAppName "KanoAyu APFS Mount"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "KanoAyu / Hiyorin"
 #define MyAppExeName "KanoAyuApfsMount.App.exe"
 #define MyStartMenuGroup "かのあゆTools"
@@ -33,7 +33,7 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "デスクトップにショートカットを作成する"; GroupDescription: "追加タスク:"; Flags: unchecked
-Name: "autostart"; Description: "Windows 起動時に自動起動する（タスクスケジューラ登録）"; GroupDescription: "追加タスク:"; Flags: unchecked
+Name: "autostart"; Description: "Windows 起動時にタスクトレイ常駐（非表示）で自動起動する"; GroupDescription: "追加タスク:"; Flags: unchecked
 
 [Files]
 Source: "..\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

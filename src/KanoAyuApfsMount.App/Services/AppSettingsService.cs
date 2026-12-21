@@ -29,7 +29,7 @@ public sealed class AppSettings
 [SupportedOSPlatform("windows")]
 public static class AppSettingsService
 {
-    public const string AppVersion = "2.0.2";
+    public const string AppVersion = "2.0.3";
     public const string RegistrySubKey = @"Software\KanoAyuTools\KanoAyuApfsMount";
 
     public static string SettingsDirectory => Path.Combine(

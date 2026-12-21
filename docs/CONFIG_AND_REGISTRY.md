@@ -1,4 +1,4 @@
-# KanoAyu APFS Mount v2.0.2 設定ファイル・登録レジストリ仕様書
+# KanoAyu APFS Mount v2.0.3 設定ファイル・登録レジストリ仕様書
 
 本ドキュメントでは、「KanoAyu APFS Mount」が使用するインストール先、設定ファイル、ローカルキャッシュ／オーバーレイ領域、およびレジストリキーの仕様を定義する。
 
@@ -41,7 +41,7 @@
 | **タスク名** | `\KanoAyuApfsMount_AutoStart` |
 | **トリガー** | 現在ユーザーのログオン時（5秒遅延） |
 | **実行レベル** | 最高特権 (`TASK_RUNLEVEL_HIGHEST`)、バッテリー動作時も許可、実行時間無制限 (`PT0S`) |
-| **実行コマンド** | `C:\Program Files\KanoAyu APFS Mount\KanoAyuApfsMount.App.exe --startup` |
+| **実行コマンド** | `C:\Program Files\KanoAyu APFS Mount\KanoAyuApfsMount.App.exe --startup`（ウィンドウ非表示・タスクトレイ常駐起動） |
 | **削除方法** | アプリ内「🚀 自動起動」チェックを外す、または `reset_settings.bat` / `uninstall.bat` / アンインストーラー実行で自動削除 |
 
 ---

@@ -4,7 +4,7 @@
         xmlns:viewModels="clr-namespace:KanoAyuApfsMount.App.ViewModels"
         xmlns:converters="clr-namespace:KanoAyuApfsMount.App.Converters"
         xmlns:enums="clr-namespace:KanoAyuApfsMount.Core.Enums;assembly=KanoAyuApfsMount.Core"
-        Title="KanoAyu APFS Mount v2.0.2 - Apple File System Mounter for Windows"
+        Title="KanoAyu APFS Mount v2.0.3 - Apple File System Mounter for Windows"
         Icon="pack://application:,,,/Assets/app.ico"
         Height="580" Width="960"
         MinHeight="480" MinWidth="780"
@@ -135,7 +135,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="KanoAyu APFS Mount" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
                         <Border Background="#1E3A5F" CornerRadius="4" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v2.0.2" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" />
+                            <TextBlock Text="v2.0.3" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="Apple APFS 仕様完全準拠・ハードウェア保護型マウンター" FontSize="11" Foreground="{StaticResource TextSecondary}" />
@@ -148,8 +148,9 @@
                           Foreground="{StaticResource TextPrimary}"
                           FontSize="11.5"
                           VerticalAlignment="Center"
-                          Margin="0,0,10,0"
-                          ToolTip="Windows ログオン時に管理者権限で自動起動します（タスクスケジューラ登録）" />
+                          Margin="0,0,8,0"
+                          ToolTip="Windows ログオン時に管理者権限でタスクトレイ常駐（非表示）起動します" />
+                <Button Content="📥 トレイ" Command="{Binding HideToTrayCommand}" Style="{StaticResource DarkButton}" Padding="8,5" Margin="0,0,6,0" ToolTip="ウィンドウを非表示にしてタスクトレイに常駐します" />
                 <Border Background="#1B202C" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="● " Foreground="{StaticResource AccentGreen}" Visibility="{Binding IsDokanReady, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" />
@@ -406,7 +407,7 @@
                     <TextBlock Text="{Binding StatusBarText}" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="11.5" />
                 </StackPanel>
 
-                <TextBlock Text="KanoAyu APFS Mount v2.0.2" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11" />
+                <TextBlock Text="KanoAyu APFS Mount v2.0.3" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" FontSize="11" />
             </DockPanel>
         </Border>
     </Grid>

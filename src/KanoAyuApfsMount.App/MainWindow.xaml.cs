@@ -5,14 +5,18 @@ using System.Windows;
 using System.Windows.Input;
 using KanoAyuApfsMount.App.Models;
 using KanoAyuApfsMount.App.ViewModels;
+using KanoAyuApfsMount.Core.Enums;
 
 namespace KanoAyuApfsMount.App;
 
 [SupportedOSPlatform("windows")]
 public partial class MainWindow : Window
 {
-    private bool _isShuttingDown;
-    private bool _isShutdownComplete;
+    private readonly WindowClosePolicy _closePolicy = WindowClosePolicy.HideToTray;
+
+    public event Action? HiddenToTrayByUser;
+
+    public event Action? FullExitRequested;
 
     public MainWindow()
     {
@@ -23,6 +27,38 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         ClampToWorkArea();
+    }
+
+    /// <summary>
+    /// タスクトレイからメインウィンドウを前面表示する
+    /// </summary>
+    public void ShowFromTray()
+    {
+        ShowInTaskbar = true;
+
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    /// <summary>
+    /// メインウィンドウを非表示にしてタスクトレイへ格納する
+    /// </summary>
+    public void HideToTray()
+    {
+        ShowInTaskbar = false;
+        Hide();
     }
 
     private void ClampToWorkArea()
@@ -58,37 +94,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void Window_Closing(object sender, CancelEventArgs e)
+    private void Window_Closing(object sender, CancelEventArgs e)
     {
-        if (_isShutdownComplete)
-        {
-            return;
-        }
-
         if (DataContext is not MainViewModel vm)
         {
             return;
         }
 
-        // UI メッセージポンプを生かしたまま非同期で全アンマウントを完了させる
         e.Cancel = true;
 
-        if (_isShuttingDown)
+        // 自動起動オンまたはマウント中のドライブがある場合はタスクトレイへ非表示格納
+        if (_closePolicy == WindowClosePolicy.HideToTray && (vm.IsRunAtStartup || vm.HasMountedVolumes))
         {
+            HideToTray();
+            HiddenToTrayByUser?.Invoke();
             return;
         }
 
-        _isShuttingDown = true;
-        IsEnabled = false;
-
-        try
-        {
-            await vm.ShutdownAsync();
-        }
-        finally
-        {
-            _isShutdownComplete = true;
-            Close();
-        }
+        FullExitRequested?.Invoke();
     }
 }

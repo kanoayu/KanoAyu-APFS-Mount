@@ -91,3 +91,30 @@ public enum StartupState
     Disabled = 0,
     Enabled = 1
 }
+
+/// <summary>
+/// アプリ起動時のメインウィンドウ表示モード
+/// </summary>
+public enum LaunchVisibility
+{
+    ShowWindow = 0,
+    HiddenInTray = 1
+}
+
+/// <summary>
+/// ウィンドウの閉じる操作時の挙動ポリシー
+/// </summary>
+public enum WindowClosePolicy
+{
+    HideToTray = 0,
+    ExitApplication = 1
+}
+
+/// <summary>
+/// タスクトレイメニュー用のアクティブマウント状態
+/// </summary>
+public enum TrayMountState
+{
+    NoActiveMounts = 0,
+    HasActiveMounts = 1
+}

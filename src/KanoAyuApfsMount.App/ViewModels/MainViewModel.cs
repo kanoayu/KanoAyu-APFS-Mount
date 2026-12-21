@@ -61,6 +61,10 @@ public partial class MainViewModel : ObservableObject
 
     public bool IsNotBusy => !IsScanning && !IsMountBusy;
 
+    public bool HasMountedVolumes => Volumes.Any(v => v.IsMounted);
+
+    public event Action? HideToTrayRequested;
+
     [ObservableProperty]
     private bool _isBusyExporting;
 
@@ -638,6 +642,39 @@ public partial class MainViewModel : ObservableObject
     private void CancelExport()
     {
         _exportCts?.Cancel();
+    }
+
+    [RelayCommand]
+    private void HideToTray() => HideToTrayRequested?.Invoke();
+
+    public async Task UnmountAllDrivesAsync()
+    {
+        if (IsMountBusy)
+        {
+            return;
+        }
+
+        IsMountBusy = true;
+
+        try
+        {
+            StatusBarText = "全ドライブをアンマウント中...";
+            await _mountManager.UnmountAllAsync();
+
+            foreach (var vol in Volumes)
+            {
+                vol.IsMounted = false;
+                vol.MountedDriveText = string.Empty;
+                vol.MountedDriveLetter = '\0';
+            }
+
+            StatusBarText = "全ドライブを安全にアンマウントしました";
+            await RefreshDriveLettersAsync();
+        }
+        finally
+        {
+            IsMountBusy = false;
+        }
     }
 
     [RelayCommand]
